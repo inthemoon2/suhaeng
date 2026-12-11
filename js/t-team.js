@@ -38,7 +38,16 @@ async function tTeams(a, aid, redraw) {
   const isDirty = r => r._saved === undefined || snap(r) !== r._saved;
   roles.forEach(r => { r._saved = snap(r); });
   const rolesBox = h('div'), sumBox = h('div');
-  const drawSum = () => { const n = roles.filter(isDirty).length; mount(sumBox, n ? h('div', { class: 'note warn', style: { margin: '8px 0' } }, '✎ 저장 전 수정이 있는 역할이 ' + n + '개 있어요. 각 역할 카드의 [💾 이 역할 저장]으로 하나씩 저장하거나, 아래 [전체 저장]으로 한꺼번에 저장하세요. (저장하지 않고 이 화면을 벗어나면 사라져요)') : h('p', { class: 'small ok' }, '✔ 모든 역할이 저장돼 있어요.')); };
+  async function saveAllRoles(btn) {   // 수정한 역할(새 역할 포함)과 팀 규칙을 한 번에 저장
+    const bad = roles.find(r => !String(r.name || '').trim());
+    if (bad) return toast('이름이 비어 있는 역할이 있어요. 이름을 적거나 삭제해 주세요.', 'bad');
+    if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+    try {
+      await saveTeam(aid, { maxSize: Number(maxSize.value), teamCount: Number(teamCount.value), maxRolesPerStudent: Number(maxRoles.value), maxPerRole: Number(maxPer.value), roles });
+      toast('💾 모든 역할과 팀 규칙을 한 번에 저장했어요', 'ok'); redraw();
+    } catch (e) { toast(e.message, 'bad', 9000); if (btn) { btn.disabled = false; btn.textContent = '💾 변경한 역할 모두 한번에 저장'; } }
+  }
+  const drawSum = () => { const n = roles.filter(isDirty).length; mount(sumBox, n ? h('div', { class: 'note warn', style: { margin: '8px 0', position: 'sticky', top: '8px', zIndex: 5 } }, h('div', { class: 'row sp' }, h('span', null, '✎ 저장 전 수정이 있는 역할이 ' + n + '개 있어요. 저장하지 않고 이 화면을 벗어나면 사라져요.'), h('button', { class: 'btn primary', onclick: ev => saveAllRoles(ev.target) }, '💾 변경한 역할 모두 한번에 저장'))) : h('p', { class: 'small ok' }, '✔ 모든 역할이 저장돼 있어요.')); };
   // 조장은 한 명만 가능: 서버가 정한 조장 상태를 다른 역할의 저장 기준에도 반영(저장 전 수정 중인 내용은 건드리지 않는다)
   function applyLeaders(leaders, except) {
     roles.forEach(q => {
@@ -123,7 +132,7 @@ async function tTeams(a, aid, redraw) {
     mount(rolesBox, roles.map((r, i) => {
       const stat = h('span'), warn = h('div');
       const gbtn = h('button', { class: 'btn sm', onclick: ev => aiGuide(r, ev.target) }, '✨ 이 역할 이름에 맞게 안내 쓰기');
-      const saveBtn = h('button', { class: 'btn sm primary', onclick: ev => saveOne(r, ev.target) }, '💾 이 역할 저장');
+      const saveBtn = h('button', { class: 'btn sm', title: '이 역할만 따로 저장해요. 한 번에 저장하려면 위쪽·아래쪽의 [변경한 역할 모두 한번에 저장]을 누르세요', onclick: ev => saveOne(r, ev.target) }, '이 역할만 저장');
       const undoBtn = h('button', { class: 'btn sm', onclick: () => undoRole(r) }, '↩ 되돌리기');
       const card = h('div', { class: 'card', style: { marginBottom: '10px' } });
       const refresh = () => {
@@ -187,7 +196,7 @@ async function tTeams(a, aid, redraw) {
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 규칙 · 역할'),
       h('div', { class: 'row' }, F('팀 최대 인원', maxSize), F('반별 팀 수(권장 6~7)', teamCount), F('한 명이 맡을 수 있는 역할 수', maxRoles, '기본 2개'), F('한 역할을 맡을 수 있는 인원', maxPer, '기본 2명')),
       h('div', { class: 'note', style: { margin: '10px 0' } }, h('b', null, '🧭 프로젝트 주제에 맞는 역할 구성'), h('p', { class: 'muted small' }, '프로젝트 주제를 적고 [역할 추천받기]를 누르면, 주제와 평가계획서를 바탕으로 이 프로젝트에 맞는 역할·학생 안내·교사 가이드를 만들어 드려요. 역할 이름을 직접 바꾸면 그 이름에 맞게 안내를 다시 쓰라고 알려 드려요.'), h('div', { class: 'row' }, h('div', { class: 'grow' }, topic), h('button', { class: 'btn hot', onclick: ev => suggestRoles(ev.target) }, '✨ 주제에 맞는 역할 추천받기'), h('button', { class: 'btn', title: '사회문제 정의 역할은 빼고(팀 공동 활동), 데이터 수집·전처리 역할은 하나로 합쳐요', onclick: () => tidyRolesFlow(aid, redraw) }, '🧹 공동 활동·중복 역할 정리')), h('p', { class: 'muted small', style: { marginTop: '6px' } }, '※ 사회문제 정의는 팀원 모두가 함께 하는 활동(기획 페이지)이에요. 특정 학생의 역할로 두지 않고, 데이터 수집과 전처리는 한 역할로 묶어요.')),
-      sumBox, rolesBox, h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: async () => { try { await saveTeam(aid, { maxSize: Number(maxSize.value), teamCount: Number(teamCount.value), maxRolesPerStudent: Number(maxRoles.value), maxPerRole: Number(maxPer.value), roles }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 규칙 + 전체 역할 저장')),
+      sumBox, rolesBox, h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: ev => saveAllRoles(ev.target) }, '💾 변경한 역할 모두 한번에 저장 (팀 규칙 포함)')),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 편성 (영역 이름 수정 · 팀원 이동 가능)'), board));
 }
 
