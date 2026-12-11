@@ -464,13 +464,40 @@ async function tPeer(a, aid, redraw) {
   const ov = await rpc('teamOverview', { aid });
   const teacherItems = (a.team.peer.items.teacher || []);
   const aggBox = h('div');
-  const tAns = {};
-  const trows = ov.teams.filter(t => t.members.length).flatMap(t => t.members.map(m => ({ t, m })));
-  const teacherCard = a.team.peer.targets.some(t => t.id === 'teacher' && t.on) && teacherItems.length ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🧑‍🏫 교사 평가 입력 (교사가 발표·활동 학생을 평가)'), h('p', { class: 'muted small' }, '선생님이 학생의 발표와 활동을 보고 점수를 주는 곳이에요(교사를 평가하는 칸이 아니에요). 학생 화면에는 나오지 않아요. 팀 단위로 한 번에 채운 뒤 필요한 학생만 바꿀 수 있어요.'),
-    h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '팀'), h('th', null, '학번'), teacherItems.map(q => h('th', null, q.prompt.slice(0, 14))), h('th', null, ''))), h('tbody', null, trows.map(({ t, m }) => {
-      const sels = teacherItems.map(q => h('select', null, h('option', { value: '' }, '-'), q.levels.map(l => h('option', { value: l.score }, l.score + ' ' + l.desc))));
-      return h('tr', null, h('td', null, t.area), h('td', null, m), sels.map(s => h('td', null, s)), h('td', null, h('button', { class: 'btn sm', onclick: async () => { try { await rpc('peerTeacherSave', { aid, sids: [m], answers: Object.fromEntries(teacherItems.map((q, i) => [q.id, Number(sels[i].value)]).filter(([, v]) => v || v === 0)) }); toast(m + ' 저장', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장'), ' ', h('button', { class: 'btn sm ghost', title: '같은 팀 모두에게 적용', onclick: async () => { try { const ans = Object.fromEntries(teacherItems.map((q, i) => [q.id, Number(sels[i].value)])); await rpc('peerTeacherSave', { aid, sids: t.members, answers: ans }); toast(t.area + ' 팀 전체 저장', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '팀 전체')));
-    }))))) : null;
+  const savedT = (await rpc('peerTeacherGet', { aid })).answers || {};
+  const leaderIds = new Set((a.team.roles || []).filter(r => r.leader).map(r => r.id));
+  const leaderOf = t => t.members.find(m => ((t.roles || {})[m] || []).some(id => leaderIds.has(id)));
+  const rowsBy = {};   // 학번 → { sels, touched }
+  const readAns = sid => Object.fromEntries(teacherItems.map((q, i) => [q.id, rowsBy[sid].sels[i].value === '' ? null : Number(rowsBy[sid].sels[i].value)]).filter(([, v]) => v !== null));
+  const complete = sid => Object.keys(readAns(sid)).length === teacherItems.length;
+  async function saveSids(sids, label) {
+    const miss = sids.filter(sid => !complete(sid));
+    if (miss.length) return toast('모든 문항을 고르지 않은 학생이 있어요: ' + miss.join(', '), 'bad', 7000);
+    try { await rpc('peerTeacherSave', { aid, entries: sids.map(sid => ({ sid, answers: readAns(sid) })) }); toast('💾 ' + label + ' 저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+  }
+  function applyToTeam(t, from, force) {   // from 학생의 점수를 같은 팀 다른 학생에게 복사(force가 아니면 교사가 직접 고른 학생은 건드리지 않는다)
+    t.members.forEach(m => { if (m === from || (!force && rowsBy[m].touched)) return; teacherItems.forEach((q, i) => { rowsBy[m].sels[i].value = rowsBy[from].sels[i].value; }); if (force) rowsBy[m].touched = false; });
+  }
+  const trs = [];
+  ov.teams.filter(t => t.members.length).forEach(t => {
+    const lead = leaderOf(t);
+    t.members.forEach((m, idx) => {
+      const sa = savedT[m] || {};
+      const sels = teacherItems.map((q, i) => h('select', { onchange: () => { if (m === lead) applyToTeam(t, m, false); else rowsBy[m].touched = true; } },
+        h('option', { value: '' }, '-'), q.levels.map(l => h('option', { value: l.score, selected: sa[q.id] === l.score }, l.score + ' ' + l.desc))));
+      rowsBy[m] = { sels, touched: false };
+      trs.push(h('tr', lead === m ? { style: { background: 'var(--soft, #f4f9f6)' } } : null,
+        h('td', null, idx === 0 ? h('div', null, t.area, h('br'), h('button', { class: 'btn sm', title: '이 팀 학생 전체를 한 번에 저장해요', onclick: () => saveSids(t.members, t.area + ' 팀 전체를') }, '💾 팀 전체 저장')) : ''),
+        h('td', null, m, lead === m ? ' ' : '', lead === m ? badge('조장', 'info') : null),
+        sels.map(sl => h('td', null, sl)),
+        h('td', null, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => saveSids([m], m + ' 점수를') }, '저장'),
+          h('button', { class: 'btn sm', title: '이 학생의 점수를 같은 팀 모든 학생에게 복사해요', onclick: () => { if (!complete(m)) return toast('먼저 이 학생의 모든 문항을 골라 주세요.', 'bad'); applyToTeam(t, m, true); toast(t.area + ' 팀 전체에 같은 점수를 넣었어요(저장 전)', 'ok'); } }, '⇒ 팀 전체에 적용')))));
+    });
+  });
+  const teacherCard = a.team.peer.targets.some(t => t.id === 'teacher' && t.on) && teacherItems.length ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🧑‍🏫 교사 평가 입력 (교사가 발표·활동 학생을 평가)'),
+    h('p', { class: 'muted small' }, '선생님이 학생의 발표와 활동을 보고 점수를 주는 곳이에요(교사를 평가하는 칸이 아니에요). 학생 화면에는 나오지 않아요.'),
+    h('div', { class: 'note', style: { margin: '8px 0' } }, '💡 ', h('b', null, '조장'), '에게 점수를 고르면 같은 팀 학생들에게 같은 점수가 자동으로 들어가요. 학생별로 다르게 주려면 그 학생의 칸을 직접 바꾸세요(직접 바꾼 학생은 이후 조장 점수가 바뀌어도 그대로 유지돼요). 바꾼 뒤에는 [저장]이나 [팀 전체 저장]을 눌러야 반영돼요. 조장이 정해지지 않은 팀은 한 학생을 고른 뒤 [⇒ 팀 전체에 적용]을 쓰세요.'),
+    h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '팀'), h('th', null, '학번'), teacherItems.map(q => h('th', null, q.prompt.slice(0, 14))), h('th', null, ''))), h('tbody', null, trs)))) : null;
   async function aggregate() {
     try {
       const { agg } = await rpc('peerAggregate', { aid });

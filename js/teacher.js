@@ -1,6 +1,6 @@
 import { h, mount, toast, modal, confirmBox, badge, loadingEl, TYPE_INFO, download, csv, clsLabel, promptBox, classBar, curCls, inCls } from './ui.js';
-import { rpc, uploadFile } from './api.js';
-import { readRoster, extractForAI, downloadRosterTemplate } from './files.js';
+import { rpc } from './api.js';
+import { readRoster, downloadRosterTemplate } from './files.js';
 import { openLive } from './t-monitor.js';
 
 // ───────────────── 교사 대시보드 ─────────────────
@@ -89,32 +89,6 @@ export async function rosterView(root) {
         h('div', { class: 'tbl-wrap', style: { marginTop: '10px', maxHeight: '260px' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '학번'), h('th', null, '초기 비밀번호'))), h('tbody', null, list.map(x => h('tr', null, h('td', null, x.sid), h('td', { style: { fontFamily: 'monospace', fontSize: '1.1rem' } }, x.pin))))))));
       issuedBox.scrollIntoView({ behavior: 'smooth' });
     }
-    let planFile = null;
-    const planTa = h('textarea', { rows: 8, maxlength: 20000, placeholder: '학기 수행평가 계획(평가 요소·시기·반영 비율)을 붙여 넣거나 위에서 파일을 올리세요.' }, cfg.semesterPlan || '');
-    const planStat = h('div', { class: 'small muted' });
-    const savedFiles = (cfg.semesterPlanFiles || []).map(f => f.name);
-    const planSaved = h('div', { class: 'small ' + (cfg.semesterPlan || savedFiles.length ? 'ok' : 'muted') }, (cfg.semesterPlan || savedFiles.length) ? '✔ 현재 저장된 계획안: ' + [cfg.semesterPlan ? '내용 ' + cfg.semesterPlan.length + '자' : '', savedFiles.length ? '파일 ' + savedFiles.join(', ') : ''].filter(Boolean).join(' · ') : '아직 저장된 계획안이 없어요');
-    const planSave = h('button', { class: 'btn primary', onclick: async ev => {
-      const text = planTa.value.trim();
-      if (!text && !planFile) return toast('저장할 계획안 내용이나 파일이 없어요.', 'bad');
-      ev.target.disabled = true; ev.target.textContent = '저장 중…';
-      try {
-        let meta = null;
-        if (planFile) { try { const up = await uploadFile(planFile, { kind: 'semester-plan', mime: planFile.type || '' }); meta = { id: up.id, name: planFile.name }; } catch (er) { if (!text) throw er; toast('원본 파일은 저장하지 못했지만 내용은 저장해요 (' + er.message + ')', 'bad', 7000); } }
-        await rpc('cfgSave', { term: cfg.term, semesterPlan: text, semesterPlanFile: meta });
-        toast('💾 학기 계획안을 저장했어요', 'ok'); planFile = null; await draw();
-      } catch (er) { ev.target.disabled = false; ev.target.textContent = '💾 계획안 저장'; toast(er.message, 'bad', 9000); }
-    } }, '💾 계획안 저장');
-    const planCard = h('div', { class: 'card' }, h('h3', null, '📑 학기 수행평가 계획안'), h('p', { class: 'muted' }, 'txt·docx·xlsx는 내용을 읽어 아래 칸에 넣어요. pdf·hwp는 파일로 보관해요. 확인하고 고친 뒤 [저장]을 눌러야 저장돼요. 각 수행평가의 계획안은 해당 수행평가 화면에서 올려요.'),
-      h('input', { type: 'file', accept: '.txt,.md,.docx,.xlsx,.pdf,.hwp,.hwpx', onchange: async e => {
-        const f = e.target.files[0]; if (!f) return;
-        const isDoc = /\.(pdf|hwp|hwpx)$/i.test(f.name);
-        try {
-          if (!isDoc) { const t = (await extractForAI(f)).text || ''; if (!t.trim()) throw new Error('파일에서 읽을 수 있는 글이 없어요.'); planTa.value = (planTa.value.trim() ? planTa.value.trim() + '\n\n' : '') + t; }
-          planFile = f; mount(planStat, h('span', { class: 'warn' }, '📎 선택한 파일: ' + f.name + (isDoc ? ' (파일로 보관)' : ' (내용을 아래 칸에 넣었어요)') + ' — 아직 저장 전이에요. [계획안 저장]을 눌러 주세요.'));
-        } catch (er) { planFile = null; mount(planStat, h('span', { class: 'bad' }, er.message)); toast(er.message, 'bad', 9000); }
-        e.target.value = '';
-      } }), planStat, planTa, h('div', { class: 'row', style: { marginTop: '8px' } }, planSave), planSaved);
     const listBox = h('div');
     const drawList = () => {
       const cur = curCls(students.map(x => x.sid)), shown = students.filter(x => inCls(x.sid, cur));
@@ -143,9 +117,8 @@ export async function rosterView(root) {
           h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox(s.sid + ' 학생을 명단에서 지울까요? (제출 기록은 남아 있어요)', '지우기', 'danger')) { await rpc('rosterRemove', { sid: s.sid }); draw(); } } }, '삭제'))))))) : h('p', { class: 'muted' }, '아직 없어요.'));
     };
     mount(root,
-      h('h1', null, '👥 학생 명단 · 학기 계획'),
-      h('div', { class: 'grid g2' }, dz,
-        planCard),
+      h('h1', null, '👥 학생 명단'),
+      dz,
       issuedBox,
       listBox);
     drawList();

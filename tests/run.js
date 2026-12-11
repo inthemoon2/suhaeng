@@ -538,6 +538,20 @@ test('발표 녹음: 학생 발표와 교사 피드백을 따로 받아 한 장�
   assert.ok(none.status === 200 || none.status >= 400);
 });
 
+test('교사 평가: 학생별 점수 저장·불러오기와 학기 계획안 제거', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const a = (await call('assessGet', { aid }, t.cookie)).body.assess; const items = a.team.peer.items.teacher;
+  const hi = Object.fromEntries(items.map(q => [q.id, Math.max(...q.levels.map(l => l.score))])), lo = Object.fromEntries(items.map(q => [q.id, Math.min(...q.levels.map(l => l.score))]));
+  const sv = await call('peerTeacherSave', { aid, entries: [{ sid: '1101', answers: hi }, { sid: '1102', answers: lo }] }, t.cookie); assert.strictEqual(sv.status, 200, JSON.stringify(sv.body)); assert.strictEqual(sv.body.saved, 2);
+  const g = (await call('peerTeacherGet', { aid }, t.cookie)).body.answers; assert.deepStrictEqual(g['1101'], hi); assert.deepStrictEqual(g['1102'], lo, '학생마다 다른 점수 저장');
+  const part = await call('peerTeacherSave', { aid, entries: [{ sid: '1103', answers: { [items[0].id]: hi[items[0].id] } }] }, t.cookie); assert.ok(part.status >= 400 || items.length === 1, '일부 문항만 고르면 거부');
+  const old = await call('peerTeacherSave', { aid, sids: ['1103', '1104'], answers: hi }, t.cookie); assert.strictEqual(old.status, 200, '기존 방식(같은 점수 여러 명)도 동작');
+  assert.ok(!(await call('peerTeacherGet', { aid }, (await call('demoLogin', { role: 's', sid: '1101' })).cookie)).body.answers, '학생은 교사 평가를 볼 수 없음');
+  const cfg = await call('cfgSave', { term: '2026학년도 2학기 테스트', semesterPlan: '무시되어야 함' }, t.cookie); assert.strictEqual(cfg.status, 200);
+  assert.ok(!('semesterPlan' in (await call('cfgGet', {}, t.cookie)).body.cfg), '학기 계획안은 더 이상 저장하지 않음');
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }
