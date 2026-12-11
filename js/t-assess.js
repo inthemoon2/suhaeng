@@ -59,6 +59,7 @@ async function editTab(data) {
   let deductReason = a.settings.deductReason || '', planPdf = null;
   const deductBox = h('div');
   const sLeave = h('input', { type: 'checkbox', checked: a.settings.leaveDetect !== false });
+  const sTest = h('input', { type: 'checkbox', checked: !!a.settings.testMode });
   const sAuto = h('input', { type: 'checkbox', checked: !!a.settings.autoDeduct });
   const sPlan = h('textarea', { rows: 6, maxlength: 20000, placeholder: '수행평가 계획안(평가 요소·기준·점수)을 붙여 넣거나 파일로 올리세요. AI가 활동지와 문항을 만들 때 참고해요.' }, a.plan || '');
   const planFiles = a.planFiles || [], probFiles = a.problemFiles || [];
@@ -362,7 +363,7 @@ async function editTab(data) {
     const total = a.stages.reduce((n, s) => n + s.questions.reduce((m, q) => m + (Number(q.points) || 0), 0), 0);
     const payload = {
       id: a.id, title: sTitle.value, intro: sIntro.value, plan: sPlan.value, status: sStatus.value, planFiles, problemFiles: probFiles,
-      settings: { points: Number(sPoints.value), weight: Number(sWeight.value), due: sDue.value, durationMin: Number(sDur.value), startPw: sPw.value, deductUnit: Number(sDeduct.value) || 0, deductReason, leaveDetect: sLeave.checked, autoDeduct: sAuto.checked },
+      settings: { points: Number(sPoints.value), weight: Number(sWeight.value), due: sDue.value, durationMin: Number(sDur.value), startPw: sPw.value, deductUnit: Number(sDeduct.value) || 0, deductReason, leaveDetect: sLeave.checked, testMode: sTest.checked, autoDeduct: sAuto.checked },
     };
     if (!isTeam) payload.stages = a.stages;
     try {
@@ -381,7 +382,8 @@ async function editTab(data) {
       isTeam ? null : h('div', { class: 'grid g3' }, F('제한 시간(분, 0=없음)', sDur), F('시작 비밀번호(선택)', sPw), F('이탈 1건 차감 단위(점)', sDeduct, '평가계획안의 감점 규정·평가 기준에 맞게 정해요 (아래 계획안을 올리면 찾아 줘요)')),
       isTeam ? null : deductBox,
       isTeam ? h('p', { class: 'muted small' }, '팀 프로젝트의 세부 설정(팀 인원, 역할, 차시, 점수 구성, 동료평가)은 위 탭에서 해요.') : h('div', { class: 'row' },
-        h('label', { class: 'chk' }, sLeave, '이탈 감지 사용 (AI 허용 단계에서는 자동으로 꺼져요)'), h('label', { class: 'chk' }, sAuto, '이탈 발생 시 자동 차감 (끄면 교사가 사건마다 차감/면제 결정)'))),
+        h('label', { class: 'chk' }, sLeave, '이탈 감지 사용 (AI 허용 단계에서는 자동으로 꺼져요)'), h('label', { class: 'chk' }, sAuto, '이탈 발생 시 자동 차감 (끄면 교사가 사건마다 차감/면제 결정)'),
+          h('label', { class: 'chk' }, sTest, '🧪 테스트 모드 (학생 화면 점검용: 전체화면 경고창에 [취소]가 생기고 그동안 시간이 멈춰요 · 실제 평가 전에는 꼭 끄세요)'))),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '📎 평가 계획안 · 문제 파일'),
       h('div', { class: 'grid g2' },
         h('div', null, h('b', null, '평가 계획안'), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => pickFile('plan', '계획안') }, '계획안 올리기 (docx·pdf·xlsx·txt)'), isTeam ? null : h('button', { class: 'btn sm', onclick: () => suggestDeduct(false) }, '🔍 차감 단위 찾기')), planFilesEl),

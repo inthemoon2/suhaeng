@@ -83,10 +83,25 @@ export async function attemptView(root, aid) {
     if (!view.leaveDetect) return;
     if (view.mode === 'ai') await guard.deactivate(); else await guard.activate({ fullscreen: true });
   }
+  let pausedAtMs = 0;   // 테스트 모드: 경고창이 떠 있는 동안 화면 시간을 멈춘다
+  async function setPause(on) {
+    try {
+      const r = await rpc('attemptPause', { aid, on });
+      if (r.deadline) view.deadline = r.deadline;
+      if (on) pausedAtMs = Date.now() + skew(); else pausedAtMs = 0;
+    } catch (e) { pausedAtMs = 0; toast(e.message, 'bad'); }
+  }
   function showFsOverlay() {
     if (document.getElementById('fs-ov')) return;
-    const ov = h('div', { class: 'overlay', id: 'fs-ov' }, h('div', { class: 'modal' }, h('h3', null, '⚠ 전체화면이 해제되었어요'), h('p', null, '이 기록은 선생님에게 전달돼요. 다시 전체화면으로 돌아가 계속 풀어 주세요.'), h('button', { class: 'btn primary', onclick: async () => { await guard.refullscreen(); ov.remove(); } }, '전체화면으로 돌아가기')));
+    const close = async () => { ov.remove(); if (view && view.testMode) await setPause(false); };
+    const ov = h('div', { class: 'overlay', id: 'fs-ov' }, h('div', { class: 'modal' }, h('h3', null, '⚠ 전체화면이 해제되었어요'),
+      h('p', null, '이 기록은 선생님에게 전달돼요. 다시 전체화면으로 돌아가 계속 풀어 주세요.'),
+      view && view.testMode ? h('p', { class: 'small muted' }, '🧪 테스트 모드: 이 창이 떠 있는 동안 시간이 멈춰 있어요.') : null,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', onclick: async () => { await guard.refullscreen(); await close(); } }, '전체화면으로 돌아가기'),
+        view && view.testMode ? h('button', { class: 'btn', onclick: close }, '취소 (테스트)') : null)));
     document.body.append(ov);
+    if (view && view.testMode) setPause(true);
   }
 
   // ── 저장 ──
@@ -105,9 +120,9 @@ export async function attemptView(root, aid) {
   let timerEl = null, autoSubmitted = false;
   function tick() {
     if (!view || !view.deadline || !timerEl) return;
-    const left = (view.deadline - (Date.now() + skew())) / 1000;
+    const left = (view.deadline - (pausedAtMs || (Date.now() + skew()))) / 1000;
     timerEl.textContent = '⏱ ' + fmtDur(left); timerEl.classList.toggle('low', left < 300);
-    if (left <= 0 && !autoSubmitted && view.status === 'working') { autoSubmitted = true; toast('시간이 끝나 자동으로 제출해요.', 'bad'); submit(true); }
+    if (left <= 0 && !pausedAtMs && !autoSubmitted && view.status === 'working') { autoSubmitted = true; toast('시간이 끝나 자동으로 제출해요.', 'bad'); submit(true); }
   }
   let skewMs = 0;
   const skew = () => skewMs;

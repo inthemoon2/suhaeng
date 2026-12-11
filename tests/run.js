@@ -564,6 +564,25 @@ test('미참여 학생: 반 일부만 빠진 평가의 결석생을 학번순으
   const st = await call('absentBoard', {}, (await call('demoLogin', { role: 's', sid: '1101' })).cookie); assert.ok(st.status >= 400, '학생은 볼 수 없음');
 });
 
+test('테스트 모드: 켜진 평가에서만 시간 정지·재개(마감이 멈춘 만큼 뒤로 밀림)', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const ai = (await call('assessList', {}, t.cookie)).body.assessments.find(a => a.type === 'solve');
+  await call('assessSave', { assess: { id: ai.id, settings: { durationMin: 30, testMode: false } } }, t.cookie);
+  const s = await call('demoLogin', { role: 's', sid: '1123' });
+  const st = await call('attemptStart', { aid: ai.id }, s.cookie); assert.strictEqual(st.status, 200, JSON.stringify(st.body));
+  const off = await call('attemptPause', { aid: ai.id, on: true }, s.cookie); assert.ok(off.status >= 400, '테스트 모드가 꺼져 있으면 시간 정지 불가');
+  assert.strictEqual((await call('attemptGet', { aid: ai.id }, s.cookie)).body.view.testMode, false);
+  await call('assessSave', { assess: { id: ai.id, settings: { testMode: true } } }, t.cookie);
+  const v0 = (await call('attemptGet', { aid: ai.id }, s.cookie)).body.view; assert.strictEqual(v0.testMode, true); assert.ok(v0.deadline, '제한 시간이 있음');
+  const p1 = await call('attemptPause', { aid: ai.id, on: true }, s.cookie); assert.strictEqual(p1.status, 200); assert.strictEqual(p1.body.paused, true);
+  await new Promise(r => setTimeout(r, 1200));
+  const p2 = await call('attemptPause', { aid: ai.id, on: false }, s.cookie); assert.strictEqual(p2.body.paused, false);
+  assert.ok(p2.body.deadline >= v0.deadline + 1000, '멈춘 시간만큼 마감이 늦춰짐');
+  const again = await call('attemptPause', { aid: ai.id, on: false }, s.cookie); assert.strictEqual(again.body.deadline, p2.body.deadline, '재개를 반복해도 마감이 더 밀리지 않음');
+  const t0 = await call('attemptPause', { aid: ai.id, on: true }, (await call('demoLogin', { role: 's', sid: '1122' })).cookie); assert.ok(t0.status >= 400, '시작하지 않은 학생은 불가');
+  await call('assessSave', { assess: { id: ai.id, settings: { durationMin: 0, testMode: false } } }, t.cookie);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }

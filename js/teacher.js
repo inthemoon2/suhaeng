@@ -35,7 +35,7 @@ async function createFlow() {
 export async function rosterView(root) {
   let lastIssued = [];   // 방금 만든 초기 비밀번호(화면을 다시 그려도 유지)
   async function draw() {
-    const [{ students }, { cfg }] = await Promise.all([rpc('rosterList'), rpc('cfgGet')]);
+    const [{ students, pinMode }, { cfg }] = await Promise.all([rpc('rosterList'), rpc('cfgGet')]);
     const issuedBox = h('div'), pendBox = h('div');
     function showPending(name, sids) {
       const fresh = sids.filter(x => !students.some(st => st.sid === x)), dup = sids.length - fresh.length;
@@ -118,6 +118,9 @@ export async function rosterView(root) {
     };
     mount(root,
       h('h1', null, '👥 학생 명단'),
+      pinMode === 'fixed' ? h('div', { class: 'note', style: { margin: '8px 0' } }, '✔ 초기 비밀번호 방식: 서버에 설정한 고정 비밀번호(INITIAL_PIN)예요. 이 설정을 넣기 ', h('b', null, '전에'), ' 등록한 학생은 예전 비밀번호(무작위)를 쓰므로, 로그인이 안 되면 아래 [🔑 보이는 학생 전체 비밀번호 재발급]을 누르세요.')
+        : pinMode === 'demo' ? null
+        : h('div', { class: 'note warn', style: { margin: '8px 0' } }, pinMode === 'badlen' ? '⚠ 서버의 INITIAL_PIN이 4~32자가 아니어서 쓰이지 않고 있어요. 지금은 학생마다 무작위 6자리 비밀번호가 만들어져요.' : '⚠ 서버에 INITIAL_PIN이 설정돼 있지 않아요. 그래서 학생마다 무작위 6자리 비밀번호가 만들어져요(test가 아니에요). Vercel → Settings → Environment Variables에 INITIAL_PIN을 넣고 Redeploy한 뒤, 아래 [🔑 보이는 학생 전체 비밀번호 재발급]을 누르세요.'),
       dz,
       issuedBox,
       listBox);
