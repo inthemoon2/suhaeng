@@ -1,6 +1,7 @@
-import { h, mount, toast, modal, confirmBox, badge, loadingEl, TYPE_INFO, download, csv, clsLabel, promptBox } from './ui.js';
+import { h, mount, toast, modal, confirmBox, badge, loadingEl, TYPE_INFO, download, csv, clsLabel, promptBox, classBar, curCls, inCls } from './ui.js';
 import { rpc, uploadFile } from './api.js';
 import { readRoster, extractForAI, downloadRosterTemplate } from './files.js';
+import { openLive } from './t-monitor.js';
 
 // ───────────────── 교사 대시보드 ─────────────────
 export async function homeView(root) {
@@ -17,7 +18,7 @@ export async function homeView(root) {
         return h('div', { class: 'card hover', style: { '--acc': ti.color }, onclick: () => { location.hash = '#/a/' + a.id; } },
           h('div', { class: 'row' }, h('div', { class: 'type-badge' }, ti.icon), h('div', { class: 'grow' }, h('h3', null, a.title), h('div', { class: 'row' }, badge(ti.name), badge(a.status === 'open' ? '진행 중' : a.status === 'draft' ? '준비 중' : '마감', a.status === 'open' ? 'ok' : a.status === 'draft' ? 'warn' : ''), a.released ? badge('결과 공개', 'info') : null))),
           h('div', { class: 'row sp', style: { marginTop: '10px' } }, h('span', { class: 'muted' }, a.type === 'team' ? '팀 프로젝트' : '제출 ' + a.submitted + ' / 시작 ' + a.started + ' · ' + a.points + '점'),
-            h('span', { class: 'row' }, a.type !== 'team' ? [h('a', { class: 'btn sm', href: '#/a/' + a.id + '/monitor', onclick: e => e.stopPropagation() }, '👀 모니터'), h('a', { class: 'btn sm', href: '#/a/' + a.id + '/grade', onclick: e => e.stopPropagation() }, '📝 채점')] : null)));
+            h('span', { class: 'row' }, a.type !== 'team' ? [h('button', { class: 'btn sm hot', title: '별도 창에서 이탈·복붙을 한눈에 보고 관리해요', onclick: e => { e.stopPropagation(); openLive(a.id); } }, '🖥 실시간 모니터'), h('a', { class: 'btn sm', href: '#/a/' + a.id + '/grade', onclick: e => e.stopPropagation() }, '📝 채점')] : null)));
       }),
       h('div', { class: 'card hover', style: { '--acc': 'var(--c4)', borderStyle: 'dashed', display: 'grid', placeItems: 'center', minHeight: '150px' }, onclick: createFlow }, h('div', { class: 'center' }, h('div', { style: { fontSize: '40px' } }, '➕'), h('b', null, '새 수행평가 추가'), h('div', { class: 'muted small' }, '원하는 만큼 추가할 수 있어요')))));
 }
@@ -32,23 +33,54 @@ async function createFlow() {
 
 // ───────────────── 학생 명단 ─────────────────
 export async function rosterView(root) {
+  let lastIssued = [];   // 방금 만든 초기 비밀번호(화면을 다시 그려도 유지)
   async function draw() {
     const [{ students }, { cfg }] = await Promise.all([rpc('rosterList'), rpc('cfgGet')]);
-    const issuedBox = h('div');
+    const issuedBox = h('div'), pendBox = h('div');
+    function showPending(name, sids) {
+      const fresh = sids.filter(x => !students.some(st => st.sid === x)), dup = sids.length - fresh.length;
+      mount(pendBox, h('div', { class: 'note ok', style: { marginTop: '10px' } },
+        h('b', null, '📄 ' + name + ' — 학번 ' + sids.length + '명을 읽었어요'),
+        h('div', { class: 'small' }, '새로 등록될 학번 ' + fresh.length + '명' + (dup ? ' · 이미 등록돼 건너뜀 ' + dup + '명' : '')),
+        h('div', { class: 'small muted', style: { margin: '4px 0', maxHeight: '90px', overflow: 'auto' } }, sids.join(', ')),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', disabled: !fresh.length, onclick: async ev => {
+            const btn = ev.target; btn.disabled = true;
+            // 6명씩 나눠 저장(한 번에 많이 보내면 서버 제한 시간에 걸려 일부만 저장돼요)
+            const queue = sids.filter(x => fresh.includes(x)), total = queue.length, issued = [], skipped = [];
+            let failMsg = '';
+            while (queue.length) {
+              const batch = queue.splice(0, 6);
+              btn.textContent = '저장 중… ' + issued.length + ' / ' + total;
+              let r = null;
+              for (let t = 0; t < 2 && !r; t++) { try { r = await rpc('rosterUpload', { rows: batch.map(x => ({ sid: x })) }); } catch (er) { if (t) failMsg = er.message; } }
+              if (!r) { queue.unshift(...batch); break; }
+              issued.push(...r.issued); skipped.push(...r.skipped);
+              if (r.pending && r.pending.length) { if (r.pending.length >= batch.length && !r.issued.length) { queue.unshift(...r.pending); failMsg = '서버가 응답이 느려 잠시 멈췄어요.'; break; } queue.unshift(...r.pending); }
+            }
+            if (issued.length) lastIssued = [...lastIssued.filter(x => !issued.some(y => y.sid === x.sid)), ...issued];   // 이어서 저장해도 앞서 받은 비밀번호를 유지
+            if (failMsg || queue.length) {
+              toast('⚠ ' + issued.length + '명만 저장했어요 (남은 ' + queue.length + '명). ' + failMsg + ' 같은 파일을 다시 올리면 남은 학생만 이어서 저장돼요.', 'bad', 12000);
+              btn.disabled = false; btn.textContent = '💾 명단 저장 (이어서)';
+              if (issued.length) { await draw(); showIssued(lastIssued); }
+              return;
+            }
+            toast('💾 ' + issued.length + '명을 저장했어요' + (skipped.length ? ' (건너뜀 ' + skipped.length + ')' : ''), 'ok');
+            mount(pendBox); await draw(); showIssued(lastIssued);
+          } }, '💾 명단 저장'),
+          h('button', { class: 'btn', onclick: () => mount(pendBox) }, '취소')),
+        h('div', { class: 'small muted' }, '저장하면 학생별 초기 비밀번호가 만들어져요. 저장 전에는 아무것도 등록되지 않아요.')));
+    }
     const dz = h('div', { class: 'card', style: { borderStyle: 'dashed' } },
       h('h3', null, '📥 학생 명단 올리기 (엑셀·CSV)'), h('p', { class: 'muted' }, '학번 열만 읽어요. 이름은 읽지도, 저장하지도 않아요. 학번은 암호화되어 저장됩니다.'),
       h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => downloadRosterTemplate().catch(er => toast(er.message, 'bad')) }, '📄 명단 양식 내려받기')),
       h('input', { type: 'file', accept: '.xlsx,.xls,.csv', style: { marginTop: '8px' }, onchange: async e => {
         const f = e.target.files[0]; if (!f) return;
-        try {
-          const sids = await readRoster(f);
-          if (!(await confirmBox(sids.length + '명의 학번을 찾았어요 (예: ' + sids.slice(0, 3).join(', ') + '…). 등록하고 초기 비밀번호를 만들까요?', '등록하기'))) return;
-          const r = await rpc('rosterUpload', { rows: sids.map(s => ({ sid: s })) });
-          toast(r.issued.length + '명 등록 완료' + (r.skipped.length ? ' (건너뜀 ' + r.skipped.length + ')' : ''), 'ok');
-          showIssued(r.issued); await draw();
-        } catch (er) { toast(er.message, 'bad', 9000); }
+        try { const sids = await readRoster(f); showPending(f.name, sids); }
+        catch (er) { mount(pendBox, h('div', { class: 'note bad' }, h('b', null, '파일을 읽지 못했어요'), h('div', { class: 'small' }, er.message))); toast(er.message, 'bad', 9000); }
         e.target.value = '';
       } }),
+      pendBox,
       h('p', { class: 'small muted' }, '학번은 4자리예요. 예: 1107 = 1학년 1반 7번. 열 머리글이 "학번"이면 자동으로 찾아요.'));
     function showIssued(list) {
       if (!list.length) return;
@@ -57,30 +89,51 @@ export async function rosterView(root) {
         h('div', { class: 'tbl-wrap', style: { marginTop: '10px', maxHeight: '260px' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '학번'), h('th', null, '초기 비밀번호'))), h('tbody', null, list.map(x => h('tr', null, h('td', null, x.sid), h('td', { style: { fontFamily: 'monospace', fontSize: '1.1rem' } }, x.pin))))))));
       issuedBox.scrollIntoView({ behavior: 'smooth' });
     }
-    const planFilesTxt = (cfg.semesterPlanFiles || []).map(f => f.name).join(', ');
-    const planInfo = h('div', { class: 'small ' + (cfg.semesterPlan || planFilesTxt ? 'ok' : 'muted') }, (cfg.semesterPlan || planFilesTxt) ? ['✔ 저장됨', cfg.semesterPlan ? ' · 내용 ' + cfg.semesterPlan.length + '자 읽음' : '', planFilesTxt ? ' · 파일: ' + planFilesTxt : ''].join('') : '아직 올린 계획안이 없어요');
+    let planFile = null;
+    const planTa = h('textarea', { rows: 8, maxlength: 20000, placeholder: '학기 수행평가 계획(평가 요소·시기·반영 비율)을 붙여 넣거나 위에서 파일을 올리세요.' }, cfg.semesterPlan || '');
+    const planStat = h('div', { class: 'small muted' });
+    const savedFiles = (cfg.semesterPlanFiles || []).map(f => f.name);
+    const planSaved = h('div', { class: 'small ' + (cfg.semesterPlan || savedFiles.length ? 'ok' : 'muted') }, (cfg.semesterPlan || savedFiles.length) ? '✔ 현재 저장된 계획안: ' + [cfg.semesterPlan ? '내용 ' + cfg.semesterPlan.length + '자' : '', savedFiles.length ? '파일 ' + savedFiles.join(', ') : ''].filter(Boolean).join(' · ') : '아직 저장된 계획안이 없어요');
+    const planSave = h('button', { class: 'btn primary', onclick: async ev => {
+      const text = planTa.value.trim();
+      if (!text && !planFile) return toast('저장할 계획안 내용이나 파일이 없어요.', 'bad');
+      ev.target.disabled = true; ev.target.textContent = '저장 중…';
+      try {
+        let meta = null;
+        if (planFile) { try { const up = await uploadFile(planFile, { kind: 'semester-plan', mime: planFile.type || '' }); meta = { id: up.id, name: planFile.name }; } catch (er) { if (!text) throw er; toast('원본 파일은 저장하지 못했지만 내용은 저장해요 (' + er.message + ')', 'bad', 7000); } }
+        await rpc('cfgSave', { term: cfg.term, semesterPlan: text, semesterPlanFile: meta });
+        toast('💾 학기 계획안을 저장했어요', 'ok'); planFile = null; await draw();
+      } catch (er) { ev.target.disabled = false; ev.target.textContent = '💾 계획안 저장'; toast(er.message, 'bad', 9000); }
+    } }, '💾 계획안 저장');
+    const planCard = h('div', { class: 'card' }, h('h3', null, '📑 학기 수행평가 계획안'), h('p', { class: 'muted' }, 'txt·docx·xlsx는 내용을 읽어 아래 칸에 넣어요. pdf·hwp는 파일로 보관해요. 확인하고 고친 뒤 [저장]을 눌러야 저장돼요. 각 수행평가의 계획안은 해당 수행평가 화면에서 올려요.'),
+      h('input', { type: 'file', accept: '.txt,.md,.docx,.xlsx,.pdf,.hwp,.hwpx', onchange: async e => {
+        const f = e.target.files[0]; if (!f) return;
+        const isDoc = /\.(pdf|hwp|hwpx)$/i.test(f.name);
+        try {
+          if (!isDoc) { const t = (await extractForAI(f)).text || ''; if (!t.trim()) throw new Error('파일에서 읽을 수 있는 글이 없어요.'); planTa.value = (planTa.value.trim() ? planTa.value.trim() + '\n\n' : '') + t; }
+          planFile = f; mount(planStat, h('span', { class: 'warn' }, '📎 선택한 파일: ' + f.name + (isDoc ? ' (파일로 보관)' : ' (내용을 아래 칸에 넣었어요)') + ' — 아직 저장 전이에요. [계획안 저장]을 눌러 주세요.'));
+        } catch (er) { planFile = null; mount(planStat, h('span', { class: 'bad' }, er.message)); toast(er.message, 'bad', 9000); }
+        e.target.value = '';
+      } }), planStat, planTa, h('div', { class: 'row', style: { marginTop: '8px' } }, planSave), planSaved);
+    const listBox = h('div');
+    const drawList = () => {
+      const cur = curCls(students.map(x => x.sid)), shown = students.filter(x => inCls(x.sid, cur));
+      mount(listBox,
+      h('h2', { style: { marginTop: '24px' } }, '등록된 학생 (' + (shown.length === students.length ? students.length + '명' : shown.length + ' / 전체 ' + students.length + '명') + ')'),
+      students.length ? classBar(students.map(s => s.sid), () => drawList()) : null,
+      students.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '반', '비밀번호 상태', ''].map(x => h('th', null, x)))),
+        h('tbody', null, shown.map(s => h('tr', null, h('td', null, s.sid), h('td', null, s.label), h('td', null, s.mustChange ? badge('초기 상태', 'warn') : badge('변경 완료', 'ok')), h('td', null,
+          h('button', { class: 'btn sm', onclick: async () => { try { const r = await rpc('pinReset', { sid: s.sid }); await modal({ title: '새 비밀번호', body: [h('p', null, s.sid + ' 학생의 새 비밀번호예요. 지금만 볼 수 있어요.'), h('p', { style: { fontFamily: 'monospace', fontSize: '1.6rem' } }, r.pin)] }); draw(); } catch (e) { toast(e.message, 'bad'); } } }, '비번 재발급'), ' ',
+          h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox(s.sid + ' 학생을 명단에서 지울까요? (제출 기록은 남아 있어요)', '지우기', 'danger')) { await rpc('rosterRemove', { sid: s.sid }); draw(); } } }, '삭제'))))))) : h('p', { class: 'muted' }, '아직 없어요.'));
+    };
     mount(root,
       h('h1', null, '👥 학생 명단 · 학기 계획'),
       h('div', { class: 'grid g2' }, dz,
-        h('div', { class: 'card' }, h('h3', null, '📑 학기 수행평가 계획안'), h('p', { class: 'muted' }, 'txt·docx·xlsx·pdf를 올리면 내용을 읽어 저장해요. 각 수행평가의 계획안은 해당 수행평가 화면에서 올려요.'),
-          h('input', { type: 'file', accept: '.txt,.md,.docx,.xlsx,.pdf,.hwp,.hwpx', onchange: async e => {
-            const f = e.target.files[0]; if (!f) return;
-            try {
-              let text = '', meta = null; const isDoc = /\.(pdf|hwp|hwpx)$/i.test(f.name);
-              if (!isDoc) { text = (await extractForAI(f)).text || ''; if (!text.trim()) throw new Error('파일에서 읽을 수 있는 글이 없어요.'); }
-              try { const up = await uploadFile(f, { kind: 'semester-plan' }); meta = { id: up.id, name: f.name }; }
-              catch (er) { if (isDoc) throw er; toast('원본 파일 저장은 못 했지만 내용은 저장해요 (' + er.message + ')', 'bad', 7000); }
-              await rpc('cfgSave', { term: cfg.term, semesterPlan: text || undefined, semesterPlanFile: meta });
-              toast(isDoc ? '파일을 저장했어요. PDF·한글 파일은 각 수행평가 화면에서 올리면 AI가 읽어요.' : '학기 계획안을 저장했어요 (' + text.length + '자)', 'ok'); draw();
-            } catch (er) { toast(er.message, 'bad', 9000); }
-            e.target.value = '';
-          } }), planInfo)),
+        planCard),
       issuedBox,
-      h('h2', { style: { marginTop: '24px' } }, '등록된 학생 (' + students.length + '명)'),
-      students.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '반', '비밀번호 상태', ''].map(x => h('th', null, x)))),
-        h('tbody', null, students.map(s => h('tr', null, h('td', null, s.sid), h('td', null, s.label), h('td', null, s.mustChange ? badge('초기 상태', 'warn') : badge('변경 완료', 'ok')), h('td', null,
-          h('button', { class: 'btn sm', onclick: async () => { try { const r = await rpc('pinReset', { sid: s.sid }); await modal({ title: '새 비밀번호', body: [h('p', null, s.sid + ' 학생의 새 비밀번호예요. 지금만 볼 수 있어요.'), h('p', { style: { fontFamily: 'monospace', fontSize: '1.6rem' } }, r.pin)] }); draw(); } catch (e) { toast(e.message, 'bad'); } } }, '비번 재발급'), ' ',
-          h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox(s.sid + ' 학생을 명단에서 지울까요? (제출 기록은 남아 있어요)', '지우기', 'danger')) { await rpc('rosterRemove', { sid: s.sid }); draw(); } } }, '삭제'))))))) : h('p', { class: 'muted' }, '아직 없어요.'));
+      listBox);
+    drawList();
+    if (lastIssued.length) showIssued(lastIssued);
   }
   await draw();
 }

@@ -10,11 +10,26 @@ export async function homeView(root) {
   const main = items.filter(x => !x.parent);
   const done = main.filter(x => x.mine === 'submitted' || x.mine === 'done').length;
   const u = getUser();
+  // 세특에 쓰고 싶은 평가 고르기
+  const wishBox = h('div', { class: 'card', style: { marginTop: '18px' } });
+  (async () => {
+    try {
+      const { items: all, wish } = await rpc('setukWishGet');
+      if (!all.length) return;
+      const picks = new Set(wish ? wish.aids : []);
+      const note = h('textarea', { rows: 2, maxlength: 400, placeholder: '예) 희망 진로가 데이터 분석이라 1번 평가를 중심으로 써 주세요 (선택)' }, wish ? wish.note : '');
+      mount(wishBox, h('h3', null, '📝 세특에 담고 싶은 평가 고르기'), h('p', { class: 'muted small' }, '학교생활기록부 세부능력 및 특기사항(세특)에 쓰고 싶은 수행평가만 골라 주세요. 선생님이 참고해 작성해요. 고르지 않으면 선생님이 정해요. 언제든 바꿀 수 있어요.'),
+        all.map(x => h('label', { class: 'chk', style: { display: 'block', margin: '4px 0' } }, h('input', { type: 'checkbox', checked: picks.has(x.id), onchange: e => e.target.checked ? picks.add(x.id) : picks.delete(x.id) }), ' ' + x.title)),
+        h('label', { class: 'lbl' }, '강조하고 싶은 점 (선택)'), note,
+        h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn primary', onclick: async () => { try { const r = await rpc('setukWishSet', { aids: [...picks], note: note.value }); toast('저장했어요 (' + r.n + '개 선택)', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '💾 저장'), wish ? h('span', { class: 'muted small' }, '이전에 저장한 선택이 있어요') : null));
+    } catch (e) { /* 선택 기능을 못 불러와도 홈은 그대로 */ }
+  })();
   mount(root,
     h('div', { class: 'row sp' },
       h('div', null, h('h1', null, '안녕하세요, ', h('span', { class: 'grad' }, u.sid), ' 님 👋'), h('p', { class: 'muted' }, '이번 학기 수행평가를 여기서 한눈에 볼 수 있어요.')),
       h('div', { class: 'row' }, ring(main.length ? done / main.length : 0, done + '/' + main.length, 84), h('span', { class: 'muted small' }, '제출 완료'))),
-    main.length ? h('div', { class: 'grid g2' }, main.map(card)) : h('div', { class: 'card center' }, h('h3', null, '아직 열린 수행평가가 없어요 🌱'), h('p', { class: 'muted' }, '선생님이 수행평가를 열면 여기에 나타나요.')));
+    main.length ? h('div', { class: 'grid g2' }, main.map(card)) : h('div', { class: 'card center' }, h('h3', null, '아직 열린 수행평가가 없어요 🌱'), h('p', { class: 'muted' }, '선생님이 수행평가를 열면 여기에 나타나요.')),
+    wishBox);
   function card(a) {
     const ti = TYPE_INFO[a.type];
     const closed = a.status === 'closed';

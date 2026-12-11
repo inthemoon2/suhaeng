@@ -1,10 +1,11 @@
 // 실시간 감시판: 별도 창(#/live/<수행평가id>)에서 학생별 이탈·복사/붙여넣기·제출 상태를 카드로 한눈에 봅니다.
-import { h, mount, toast, promptBox, fmtDur, fmtTime, loadingEl } from './ui.js';
+import { h, mount, toast, promptBox, fmtDur, fmtTime, loadingEl, classBar, curCls, inCls } from './ui.js';
 import { rpc } from './api.js';
 import { studentModal } from './t-monitor.js';
 
-export function liveView(root, aid) {
-  let timer = null, dead = false, last = null, skew = 0, filter = 'all', sound = false, modalOpen = false;
+export function liveView(root, aid, clsParam) {
+  if (/^\d{2}$/.test(clsParam || '')) { try { sessionStorage.setItem('sh_cls', clsParam); } catch (e) { } }
+  let timer = null, dead = false, last = null, skew = 0, filter = 'all', sound = false, modalOpen = false, bar = null;
   const prevCount = {};
   const grid = h('div', { class: 'live-grid' }, loadingEl());
   const head = h('div', { class: 'live-head' });
@@ -38,12 +39,16 @@ export function liveView(root, aid) {
     deduct(sid, u);
   }
   function draw() {
-    const rows = last.rows;
+    const all = last.rows.map(r => r.sid);
+    if (!bar) bar = classBar(all, () => draw()); else bar.redraw();
+    const cur = curCls(all);
+    const rows = last.rows.filter(r => inCls(r.sid, cur));
     const cnt = f => rows.filter(f).length;
     const awayN = cnt(r => stateOf(r) === 'away'), pasteN = cnt(r => r.pasteN > 0), leaveN = cnt(r => r.leaveN > 0);
     const F = [['all', '전체 ' + rows.length], ['work', '작성 중 ' + cnt(r => r.status === 'working')], ['away', '이탈 중 ' + awayN], ['leave', '이탈 기록 ' + leaveN], ['paste', '복붙 기록 ' + pasteN], ['done', '제출 ' + cnt(r => r.status === 'submitted')]];
     mount(head,
       h('div', { class: 'live-title' }, h('b', null, '🖥 ' + last.title), h('span', { class: 'live-sub' }, '갱신 ' + fmtTime(Date.now()) + ' · 3초마다 자동')),
+      bar,
       h('div', { class: 'live-filters' }, F.map(([k, l]) => h('button', { class: 'live-chip' + (filter === k ? ' on' : '') + (k === 'away' && awayN ? ' hot' : ''), onclick: () => { filter = k; draw(); } }, l)),
         h('button', { class: 'live-chip' + (sound ? ' on' : ''), onclick: () => { sound = !sound; if (sound) beep(); draw(); }, title: '새 이탈·복붙이 생기면 소리' }, sound ? '🔔 알림음 켬' : '🔕 알림음 끔')));
     mount(note, !last.leaveDetect ? h('span', null, '⚠ 이 수행평가는 이탈 감지가 꺼져 있어요.') : null,

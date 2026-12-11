@@ -31,6 +31,19 @@ export const fmtDur = sec => { sec = Math.max(0, Math.round(sec)); const hh = Ma
 export const fmtTime = t => t ? new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '-';
 export const fmtDate = t => t ? new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
 export const clsLabel = c => (c && c.length === 2 ? c[0] + '학년 ' + c[1] + '반' : (c || '') + '반');
+// ── 반 선택(학번 앞 2자리 = 학년+반). 선택한 반은 모니터·채점·성적·명단 화면이 함께 기억한다.
+export const clsOf = sid => String(sid).slice(0, 2);
+export const curCls = sids => { let v = 'all'; try { v = sessionStorage.getItem('sh_cls') || 'all'; } catch (e) { } return v === 'all' || sids.some(s => clsOf(s) === v) ? v : 'all'; };
+export const inCls = (sid, cur) => cur === 'all' || clsOf(sid) === cur;
+export function classBar(sids, onChange) {
+  const el = h('div', { class: 'cls-bar', role: 'tablist', 'aria-label': '반 선택' });
+  el.redraw = () => {
+    const cur = curCls(sids), counts = {}; sids.forEach(s => { counts[clsOf(s)] = (counts[clsOf(s)] || 0) + 1; });
+    const items = [['all', '전체', sids.length], ...Object.keys(counts).sort().map(k => [k, clsLabel(k), counts[k]])];
+    mount(el, h('span', { class: 'cls-label' }, '🏫 반 선택'), items.map(([k, l, n]) => h('button', { class: 'cls-chip' + (cur === k ? ' on' : ''), role: 'tab', 'aria-selected': String(cur === k), onclick: () => { try { sessionStorage.setItem('sh_cls', k); } catch (e) { } el.redraw(); if (onChange) onChange(k); } }, l, h('span', { class: 'cls-n' }, n))));
+  };
+  el.redraw(); return el;
+}
 export const TYPE_INFO = {
   solve: { icon: '🧮', name: '문제 풀이형', color: 'var(--c1)', desc: '생성형 AI 없이 문제를 풀어요' },
   report_ai: { icon: '🤖', name: '보고서형 (AI 활용 구간)', color: 'var(--c2)', desc: '보고서 중간에 생성형 AI를 활용해요' },

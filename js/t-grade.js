@@ -1,22 +1,25 @@
-import { h, mount, toast, modal, confirmBox, badge, loadingEl, fmtDate, safeLink, download, csv } from './ui.js';
+import { h, mount, toast, modal, confirmBox, badge, loadingEl, fmtDate, safeLink, download, csv, classBar, curCls, inCls } from './ui.js';
 import { rpc, fileDataUrl, fileBlob } from './api.js';
 
 export async function gradeView(root, aid) {
   const box = h('div', null, loadingEl());
   mount(root, box);
-  let list = null, running = false;
+  let list = null, running = false, bar = null;
   async function load() { list = await rpc('gradeList', { aid }); draw(); }
   function draw() {
-    const rows = list.rows;
+    if (!bar) bar = classBar(list.rows.map(r => r.sid), () => draw()); else bar.redraw();
+    const cur = curCls(list.rows.map(r => r.sid));
+    const rows = list.rows.filter(r => inCls(r.sid, cur));
     mount(box,
       h('div', { class: 'row sp', style: { marginBottom: '10px' } }, h('div', { class: 'row' }, badge('제출 ' + rows.filter(r => r.status === 'submitted').length + '명'), badge('채점됨 ' + rows.filter(r => r.graded).length + '명', 'ok'), badge(list.released ? '결과 공개 중' : '비공개', list.released ? 'info' : 'warn')),
         h('div', { class: 'row' },
           h('button', { class: 'btn hot', disabled: running, onclick: runAll }, '🤖 제출된 전체 자동 채점'),
           h('button', { class: 'btn', onclick: async () => { try { await rpc('gradeRelease', { aid, release: !list.released }); toast(list.released ? '비공개로 바꿨어요' : '학생에게 결과를 공개했어요 🎉', 'ok'); load(); } catch (e) { toast(e.message, 'bad'); } } }, list.released ? '결과 비공개로' : '📢 결과 공개'),
           h('button', { class: 'btn', onclick: () => download('채점결과.csv', csv([['학번', '상태', '자동 채점', '최종 점수', '이탈 차감', '교사 수정'], ...rows.map(r => [r.sid, r.status === 'submitted' ? '제출' : '작성 중', r.autoFinal, r.final, r.deduct, r.edited ? 'Y' : ''])])) }, 'CSV'))),
+      bar,
       h('div', { id: 'gprog' }),
       h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '상태', '자동 채점 점수', '최종 점수(교사 반영)', '이탈 차감', '수정', ''].map(x => h('th', null, x)))),
-        h('tbody', null, rows.map(r => h('tr', null, h('td', null, r.sid), h('td', null, r.status === 'submitted' ? badge('제출', 'ok') : badge('작성 중', 'warn')), h('td', { class: 'num' }, r.autoFinal == null ? '-' : r.autoFinal), h('td', { class: 'num' }, r.final == null ? '-' : h('b', null, r.final)), h('td', { class: 'num' }, r.deduct ? '−' + r.deduct : '0'), h('td', null, r.edited ? badge('교사 수정', 'info') : ''), h('td', null, h('button', { class: 'btn sm primary', onclick: () => open(r.sid) }, '열기 / 수정'))))))));
+        h('tbody', null, rows.map(r => h('tr', null, h('td', null, r.sid), h('td', null, r.status === 'submitted' ? badge('제출', 'ok') : r.status === 'none' ? badge('미응시') : badge('작성 중', 'warn')), h('td', { class: 'num' }, r.autoFinal == null ? '-' : r.autoFinal), h('td', { class: 'num' }, r.final == null ? '-' : h('b', null, r.final)), h('td', { class: 'num' }, r.deduct ? '−' + r.deduct : '0'), h('td', null, r.edited ? badge('교사 수정', 'info') : ''), h('td', null, r.status === 'none' ? h('span', { class: 'muted small' }, '응시 전') : h('button', { class: 'btn sm primary', onclick: () => open(r.sid) }, '열기 / 수정'))))))));
   }
   async function runAll() {
     const targets = list.rows.filter(r => r.status === 'submitted');

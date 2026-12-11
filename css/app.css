@@ -182,3 +182,26 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--bg)
 .lcard-btns { position: absolute; right: 8px; top: 40px; display: flex; flex-direction: column; gap: 6px; }
 .lcard-minus, .lcard-plus { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.7); background: #0b1418; color: #fff; font: inherit; font-weight: 800; font-size: 1.1rem; line-height: 1; cursor: pointer; } .lcard-minus:hover { background: #c82014; border-color: #c82014; } .lcard-plus:hover { background: #00754A; border-color: #00754A; }
 .lcard-minus:active, .lcard-plus:active { transform: scale(.92); }
+
+/* 문제를 단계 사이로 끌어 옮기기 */
+.drag-handle { cursor: grab; user-select: none; font-size: .82rem; font-weight: 600; color: var(--c1, #00754A); border: 1px dashed var(--line, #ccc); border-radius: 50px; padding: 4px 12px; background: var(--card, #fff); }
+.drag-handle:active { cursor: grabbing; }
+.stage-drop.drop { outline: 3px dashed var(--c1, #00754A); outline-offset: 3px; background: rgba(0, 117, 74, .06); }
+
+/* 반 선택 */
+.cls-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 14px; padding: 6px 10px; background: var(--card); border-radius: var(--pill); box-shadow: var(--shadow-card); width: fit-content; max-width: 100%; }
+.cls-label { font-weight: 700; font-size: .85rem; color: var(--c2, #006241); padding: 0 6px; }
+.cls-chip { font: inherit; font-weight: 600; font-size: .88rem; padding: 6px 14px; border-radius: var(--pill); border: 1px solid var(--line); background: transparent; color: var(--tx); cursor: pointer; transition: transform .15s, background .2s; }
+.cls-chip:active { transform: scale(.95); }
+.cls-chip.on { background: var(--c1, #00754A); color: #fff; border-color: var(--c1, #00754A); }
+.cls-n { margin-left: 6px; font-size: .75rem; opacity: .8; }
+.live-mode .cls-bar { background: #162231; box-shadow: none; border: 1px solid #25364a; }
+.live-mode .cls-label { color: #9fd9bb; }
+.live-mode .cls-chip { color: #d6e2ee; border-color: #2c3f55; }
+.live-mode .cls-chip.on { background: #1f8f5f; border-color: #1f8f5f; color: #fff; }
+
+/* 문항·단계 이동 */
+.q.drop-before { box-shadow: 0 -4px 0 0 var(--c1, #00754A); }
+.q.moved { animation: movedFlash 1.5s ease-out; }
+@keyframes movedFlash { 0% { background: rgba(0, 117, 74, .22); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .q.moved { animation: none; outline: 2px solid var(--c1, #00754A); } }

@@ -78,6 +78,7 @@ git push -u origin main
 | `ANTHROPIC_API_KEY` | Claude API 키 (없으면 모의 AI) |
 | `CLAUDE_MODEL` | 선택. 기본 `claude-sonnet-5-5` |
 | `REDACT_TERMS` | 지울 학교명 등을 쉼표로 (예: `OO고,OO고등학교`) |
+| `INITIAL_PIN` | (선택) 학생 초기 비밀번호를 모두 같은 값으로 정함(4~32자). 비우면 학생마다 무작위 6자리. 첫 로그인 때 학생이 반드시 바꿈 |
 
 3. Deploy → `https://<프로젝트>.vercel.app` 가 학생·교사 공용 링크입니다. `DEMO_MODE`는 **설정하지 마세요**.
 

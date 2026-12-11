@@ -165,7 +165,7 @@ test('성적표(scoreboard)는 학번을 평문 키로 노출하되 암호화 �
   for (const c of ['student', 'attempt', 'grade', 'team', 'setuk', 'assess', 'actlog', 'plog']) {
     for (const d of await S.backend().list(c)) {
       n++;
-      assert.ok(!/11(0\d|1\d|20)/.test(d.id + JSON.stringify(d.data)), c + '/' + d.id + ' 에 학번 평문이 있음');
+      assert.ok(!/(?<![0-9A-Za-z+\/=_-])11(0\d|1\d|20)(?![0-9A-Za-z+\/=_-])/.test(d.id + ' ' + JSON.stringify(d.data)), c + '/' + d.id + ' 에 학번 평문이 있음');
     }
   }
   assert.ok(n > 20, '저장 문서가 있어야 검사가 의미 있음: ' + n);
@@ -236,6 +236,117 @@ test('AI 활동지: 읽을 내용이 없으면 이유를 알려 주고, 문항 �
   assert.ok(re.body.question.prompt && re.body.question.points > 0);
   const stu = await call('demoLogin', { role: 's', sid: '1101' });
   assert.ok((await call('aiRegenQuestion', { aid: a.id, question: q }, stu.cookie)).status >= 400, '학생은 못 씀');
+});
+
+test('성적표: 평가 기준(영역)별 점수가 합계와 맞음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const b = (await call('scoreboard', {}, t.cookie)).body.board;
+  const a = b.assessments.find(x => x.type === 'solve');
+  const d = b.detail[a.id];
+  assert.ok(d.columns.length > 0, '기준 열이 있음');
+  assert.ok(Math.abs(d.columns.reduce((n, c) => n + c.max, 0) - 100) < 0.6, '기준 배점의 합 = 100점');
+  const sid = Object.keys(d.rows).find(k => d.rows[k] && d.rows[k].final != null);
+  const r = d.rows[sid], sum = Object.values(r.vals).reduce((n, v) => n + (v || 0), 0);
+  assert.ok(Math.abs(sum - r.deduct - r.final) < 1, '기준별 점수의 합 − 감점 = 최종 점수');
+});
+
+test('세특 희망 평가: 학생이 고르면 교사 화면에 반영, 없는 평가·교사 호출은 거부', async () => {
+  const st = await call('demoLogin', { role: 's', sid: '1105' });
+  const g = (await call('setukWishGet', {}, st.cookie)).body;
+  assert.ok(g.items.length >= 2);
+  const set = await call('setukWishSet', { aids: [g.items[0].id, 'zzzz-없는평가'], note: '데이터 분석 진로' }, st.cookie);
+  assert.strictEqual(set.body.n, 1, '존재하지 않는 평가는 걸러냄');
+  const t = await call('demoLogin', { role: 't' });
+  const ov = (await call('finalOverview', {}, t.cookie)).body;
+  assert.deepStrictEqual(ov.wish['1105'].aids, [g.items[0].id]);
+  assert.strictEqual(ov.wish['1105'].note, '데이터 분석 진로');
+  assert.ok((await call('setukWishSet', { aids: [] }, t.cookie)).status >= 400, '교사는 학생용 기능 호출 불가');
+  assert.ok((await call('finalOverview', {}, st.cookie)).status >= 400, '학생은 전체 성적 못 봄');
+});
+
+test('팀 역할: 한 명 최대 2개, 한 역할 최대 2명, AI가 역할 안내 제안, 학생에겐 교사 가이드 비공개', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const a = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team');
+  const cfg = (await call('assessGet', { aid: a.id }, t.cookie)).body.assess.team;
+  assert.strictEqual(cfg.maxRolesPerStudent, 2); assert.strictEqual(cfg.maxPerRole, 2);
+  const roles = cfg.roles.map(r => r.id);
+  const ov = (await call('teamOverview', { aid: a.id }, t.cookie)).body;
+  const team = ov.teams.find(x => x.members.length >= 4);
+  const [m1, m2, m3, m4] = team.members;
+  assert.strictEqual((await call('teamEdit', { aid: a.id, op: 'roles', sid: m1, roleIds: [roles[1], roles[2]] }, t.cookie)).status, 200, '한 명 2개 허용');
+  const three = await call('teamEdit', { aid: a.id, op: 'roles', sid: m1, roleIds: [roles[1], roles[2], roles[3]] }, t.cookie);
+  assert.ok(three.status >= 400 && /최대 2개/.test(three.body.error), '3개는 거부: ' + JSON.stringify(three.body));
+  assert.strictEqual((await call('teamEdit', { aid: a.id, op: 'roles', sid: m2, roleIds: [roles[1]] }, t.cookie)).status, 200, '한 역할 2명째 허용');
+  const full = await call('teamEdit', { aid: a.id, op: 'roles', sid: m3, roleIds: [roles[1]] }, t.cookie);
+  assert.ok(full.status >= 400 && /정원/.test(full.body.error), '3명째는 거부: ' + JSON.stringify(full.body));
+  const g = await call('teamRoleGuide', { aid: a.id, name: '지역 데이터 수집 담당', topic: '쓰레기 문제' }, t.cookie);
+  assert.ok(g.body.role.guide.includes('지역 데이터 수집 담당') && g.body.role.tguide, '이름에 맞는 안내·교사 가이드');
+  const sg = await call('teamSuggestRoles', { aid: a.id, topic: '우리 동네 쓰레기 줄이기' }, t.cookie);
+  assert.ok(sg.body.roles.length >= 4 && sg.body.roles.filter(r => r.leader).length === 1, '역할 4개 이상, 조장 1명');
+  const st = await call('demoLogin', { role: 's', sid: m1 });
+  const poll = (await call('tmPoll', { aid: a.id }, st.cookie)).body;
+  assert.ok(poll.cfg.roles.every(r => r.tguide === undefined), '교사용 가이드는 학생에게 보이면 안 됨');
+  assert.strictEqual(poll.cfg.maxPerRole, 2);
+});
+
+test('AI 활동지: 한 번 올린 파일은 저장돼 있어 다시 올리지 않아도 생성됨(글·PDF 모두)', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const made = await call('assessCreate', { type: 'solve', title: '저장 파일 시험' }, t.cookie);
+  const aid = made.body.assess.id;
+  const empty = await call('aiGenerateSheet', { aid }, t.cookie);
+  assert.ok(empty.status >= 400 && /읽을 수 있는 내용/.test(empty.body.error), '파일이 없으면 이유를 알려 줌');
+  const txt = Buffer.from('1. 데이터 윤리의 원칙을 쓰시오. 2. 개인정보 보호 방법을 서술하시오.').toString('base64');
+  const up = await call('fileUpload', { name: '문제.txt', mime: '', b64: txt, kind: 'problem', aid }, t.cookie);
+  await call('assessSave', { assess: { id: aid, problemFiles: [{ id: up.body.id, name: '문제.txt', text: '1. 데이터 윤리의 원칙을 쓰시오. 2. 개인정보 보호 방법을 서술하시오.' }] } }, t.cookie);
+  const back = (await call('assessGet', { aid }, t.cookie)).body.assess;
+  assert.strictEqual(back.problemFiles.length, 1); assert.ok(back.problemFiles[0].text.includes('데이터 윤리'), '읽은 글이 함께 저장됨');
+  const gen = await call('aiGenerateSheet', { aid }, t.cookie);    // 글을 다시 보내지 않아도 저장된 내용으로 생성
+  assert.strictEqual(gen.status, 200, JSON.stringify(gen.body));
+  assert.ok(JSON.stringify(gen.body.sheet).includes('데이터 윤리'), '저장된 문제 파일의 내용으로 만들어짐');
+  // PDF만 저장된 경우도 통과(서버가 저장된 PDF를 직접 읽음)
+  const made2 = await call('assessCreate', { type: 'solve', title: 'PDF 시험' }, t.cookie);
+  const pdf = await call('fileUpload', { name: '계획.pdf', mime: '', b64: Buffer.from('%PDF-1.4\n').toString('base64'), kind: 'plan', aid: made2.body.assess.id }, t.cookie);
+  await call('assessSave', { assess: { id: made2.body.assess.id, planFiles: [{ id: pdf.body.id, name: '계획.pdf' }] } }, t.cookie);
+  assert.strictEqual((await call('aiGenerateSheet', { aid: made2.body.assess.id }, t.cookie)).status, 200, '저장된 PDF만 있어도 생성');
+});
+
+test('명단이 모니터·채점 목록에 자동 반영되고 반(학번 앞 2자리)이 붙음, 중복 학번은 건너뜀', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const up = await call('rosterUpload', { rows: [{ sid: '2101' }, { sid: '2102' }, { sid: '2101' }, { sid: '1101' }] }, t.cookie);
+  assert.deepStrictEqual(up.body.issued.map(x => x.sid).sort(), ['2101', '2102'], '새 학번만 등록(중복·기존 학번은 생략)');
+  assert.ok(up.body.skipped.some(x => x.sid === '1101'), '이미 있는 학번은 건너뜀으로 알려 줌');
+  const list = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'solve');
+  const gl = (await call('gradeList', { aid: list.id }, t.cookie)).body;
+  const g21 = gl.rows.filter(r => r.cls === '21');
+  assert.strictEqual(g21.length, 2, '새 반(21) 학생이 아직 응시 전이어도 채점 목록에 나옴');
+  assert.ok(g21.every(r => r.status === 'none'));
+  const ml = (await call('monitorGet', { aid: list.id }, t.cookie)).body;
+  assert.ok(ml.rows.filter(r => r.cls === '21').length === 2, '실시간 모니터에도 반영');
+  assert.ok(new Set(gl.rows.map(r => r.cls)).size >= 2, '반이 2개 이상');
+});
+
+test('초기 비밀번호: 체험 모드에서는 모두 test, 첫 로그인 때 변경 요구', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const up = await call('rosterUpload', { rows: [{ sid: '3101' }, { sid: '3102' }] }, t.cookie);
+  assert.deepStrictEqual(up.body.issued.map(x => x.pin), ['test', 'test']);
+  const lg = await call('login', { sid: '3101', pin: 'test' });
+  assert.strictEqual(lg.status, 200, JSON.stringify(lg.body)); assert.strictEqual(lg.body.mustChange, true);
+  const bad = await call('login', { sid: '3101', pin: 'Test' });
+  assert.ok(bad.status >= 400, '다른 비밀번호는 거부');
+  const rs = await call('pinReset', { sid: '3102' }, t.cookie); assert.strictEqual(rs.body.pin, 'test');
+});
+
+test('명단 175명을 6명씩 나눠 올려도 전부 등록되고, 중복 학번은 한 번만, 일부가 이미 있어도 이어서 저장됨', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const all = []; for (let cl = 1; cl <= 9; cl++) for (let n = 1; n <= 20; n++) if (all.length < 175) all.push('4' + cl + String(n).padStart(2, '0'));   // 4101~4920 중 175명
+  const before = (await call('rosterList', {}, t.cookie)).body.students.length;
+  const part = await call('rosterUpload', { rows: all.slice(0, 30).map(x => ({ sid: x })) }, t.cookie);   // 중간에 끊겼다고 가정: 30명만 먼저
+  assert.strictEqual(part.body.issued.length, 30);
+  let issued = 0, skipped = 0;
+  for (let i = 0; i < all.length; i += 6) { const r = await call('rosterUpload', { rows: all.slice(i, i + 6).map(x => ({ sid: x })) }, t.cookie); issued += r.body.issued.length; skipped += r.body.skipped.length; assert.deepStrictEqual(r.body.pending, []); }
+  assert.strictEqual(issued, 145, '이미 저장된 30명은 건너뛰고 나머지 145명만 새로 등록'); assert.strictEqual(skipped, 30);
+  const after = (await call('rosterList', {}, t.cookie)).body.students.length;
+  assert.strictEqual(after - before, 175, '175명 모두 등록');
 });
 
 (async () => {

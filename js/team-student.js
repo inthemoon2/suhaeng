@@ -45,14 +45,19 @@ export async function teamView(root, aid, pageId) {
   // ── 3. 역할 안내 → 선택 ──
   function rolesStep() {
     const t = st.myTeam, acked = !!t.ack[me];
-    const taken = {}; t.members.forEach(m => (t.roles[m] || []).forEach(r => { if (m !== me) taken[r] = m; }));
+    const maxR = st.cfg.maxRolesPerStudent || 2, maxP = st.cfg.maxPerRole || 2;
+    const holders = {}; t.members.forEach(m => (t.roles[m] || []).forEach(r => { if (m !== me) (holders[r] = holders[r] || []).push(m); }));
     let sel = new Set(myRoles());
     const box = h('div');
     function drawPick() {
-      mount(box, h('div', { class: 'grid g3' }, st.cfg.roles.map(r => {
-        const tk = taken[r.id] && !st.cfg.allowShareRole;
-        return h('div', { class: 'role-card' + (sel.has(r.id) ? ' sel' : '') + (tk ? ' taken' : ''), tabindex: tk ? -1 : 0, role: 'checkbox', 'aria-checked': sel.has(r.id), onclick: () => { if (tk) return; sel.has(r.id) ? sel.delete(r.id) : (sel.clear(), sel.add(r.id)); drawPick(); } },
-          h('b', null, r.name), h('div', { class: 'muted small' }, r.desc), tk ? h('div', { class: 'small bad' }, taken[r.id] + ' 학생이 선택') : (sel.has(r.id) ? h('div', { class: 'ok small' }, '✔ 내가 선택') : null));
+      mount(box, h('p', { class: 'muted small' }, '한 사람이 최대 ' + maxR + '개 역할을 맡을 수 있고, 한 역할은 최대 ' + maxP + '명까지 맡을 수 있어요. (지금 ' + sel.size + '/' + maxR + '개 선택)'), h('div', { class: 'grid g3' }, st.cfg.roles.map(r => {
+        const hs = holders[r.id] || [], full = hs.length >= maxP && !sel.has(r.id);
+        return h('div', { class: 'role-card' + (sel.has(r.id) ? ' sel' : '') + (full ? ' taken' : ''), tabindex: full ? -1 : 0, role: 'checkbox', 'aria-checked': sel.has(r.id), onclick: () => {
+          if (full) return toast('이 역할은 정원(' + maxP + '명)이 찼어요.', 'bad');
+          if (sel.has(r.id)) sel.delete(r.id); else { if (sel.size >= maxR) return toast('역할은 최대 ' + maxR + '개까지만 고를 수 있어요. 다른 역할을 먼저 해제해 주세요.', 'bad'); sel.add(r.id); }
+          drawPick();
+        } },
+          h('b', null, r.name), h('div', { class: 'muted small' }, r.desc), h('div', { class: 'small ' + (full ? 'bad' : 'muted') }, (hs.length + (sel.has(r.id) ? 1 : 0)) + '/' + maxP + '명' + (hs.length ? ' · ' + hs.join(', ') : '')), sel.has(r.id) ? h('div', { class: 'ok small' }, '✔ 내가 선택') : null);
       })),
         h('button', { class: 'btn primary', style: { marginTop: '12px' }, disabled: !acked, onclick: async () => { try { await rpc('tmPickRole', { aid, roleIds: [...sel] }); toast('역할을 저장했어요 ✅', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, '이 역할로 정했어요'));
     }
@@ -63,6 +68,12 @@ export async function teamView(root, aid, pageId) {
       box);
   }
 
+  // 역할 활동지가 시작되는 곳에 그 역할의 안내를 보여 준다
+  function roleGuideCard(roleId) {
+    const r = st.cfg.roles.find(x => x.id === roleId); if (!r || !(r.guide || r.desc)) return null;
+    return h('details', { class: 'note', open: true, style: { margin: '8px 0' } }, h('summary', null, h('b', null, '🧭 ' + r.name + ' 역할 안내')),
+      r.desc ? h('p', { class: 'muted', style: { margin: '4px 0' } }, r.desc) : null, r.guide ? h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: '4px 0' } }, r.guide) : null);
+  }
   // ── 4. 팀 작업 공간 ──
   async function workspace() {
     const t = st.myTeam;
@@ -105,6 +116,7 @@ export async function teamView(root, aid, pageId) {
     const owner = p.roleId ? t.members.filter(m => (t.roles[m] || []).includes(p.roleId)) : [];
     const wrap = h('div', null,
       h('h2', null, p.title), p.open ? h('p', { class: 'muted' }, '팀원 모두가 함께 쓰는 페이지예요. 누가 쓰고 있는지 실시간으로 보여요.') : h('p', { class: 'muted' }, '담당: ' + (owner.join(', ') || '아직 없음')),
+      p.roleId ? roleGuideCard(p.roleId) : null,
       perm.byLeader ? h('div', { class: 'note warn' }, '🧐 조장 점검 모드: 팀원의 오류를 고칠 수 있어요. 수정한 사람 표시가 남아요.') : null,
       !perm.ok ? h('div', { class: 'note' }, perm.why) : null);
     p.fields.forEach(f => {

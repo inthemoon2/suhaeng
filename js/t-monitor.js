@@ -1,18 +1,19 @@
-import { h, mount, toast, modal, promptBox, badge, loadingEl, fmtDur, fmtTime, fmtDate, safeLink, clear } from './ui.js';
+import { h, mount, toast, modal, promptBox, badge, loadingEl, fmtDur, fmtTime, fmtDate, safeLink, clear, classBar, curCls, inCls } from './ui.js';
 import { rpc, fileDataUrl } from './api.js';
 
 const EVT = { hidden: '탭/창 이동', blur: '창 포커스 이탈', fullscreen_exit: '전체화면 해제', paste: '붙여넣기 시도', copy: '복사 시도', cut: '잘라내기 시도', contextmenu: '우클릭', shortcut: '단축키', drop: '끌어다 놓기', offline: '연결 끊김' };
 
 // 실시간 모니터: 6초마다 갱신. 반환값은 정리 함수.
 export function monitorView(root, aid) {
-  let timer = null, dead = false, openSid = null, last = null, skew = 0;
+  let timer = null, dead = false, openSid = null, last = null, skew = 0, bar = null;
   const box = h('div', null, loadingEl());
   mount(root, box);
   async function load() {
     try { last = await rpc('monitorGet', { aid }); skew = last.now - Date.now(); draw(); } catch (e) { if (!dead) mount(box, h('p', { class: 'bad' }, e.message)); }
   }
   function draw() {
-    const rows = last.rows;
+    if (!bar) bar = classBar(last.rows.map(r => r.sid), () => draw()); else bar.redraw();
+    const rows = last.rows.filter(r => inCls(r.sid, curCls(last.rows.map(x => x.sid))));
     const n = k => rows.filter(r => r.status === k).length;
     const awayN = rows.filter(r => r.status === 'working' && r.away).length;
     const tbl = h('div', { class: 'tbl-wrap' }, h('table', null,
@@ -34,6 +35,7 @@ export function monitorView(root, aid) {
     mount(box,
       h('div', { class: 'row', style: { marginBottom: '10px' } }, h('b', null, last.title), badge('작성 중 ' + n('working')), badge('제출 ' + n('submitted'), 'ok'), badge('미시작 ' + n('none')), awayN ? badge('지금 이탈 중 ' + awayN, 'bad') : null, h('span', { class: 'muted small' }, '갱신 ' + fmtTime(Date.now()) + ' · 6초마다 자동'), h('button', { class: 'btn sm hot', onclick: () => openLive(aid), title: '별도 창에서 이탈·복사/붙여넣기를 한눈에 봐요' }, '🖥 실시간 감시 창 열기')),
       !last.leaveDetect ? h('div', { class: 'note warn' }, '이 수행평가는 이탈 감지가 꺼져 있어요(설정에서 켤 수 있어요).') : null, tbl,
+      bar,
       h('p', { class: 'muted small' }, '💡 이탈 건수는 "대기" 상태로 쌓여요. 학번을 눌러 사건을 확인하고 [차감] 또는 [면제]를 정하세요. 알림 팝업 등 짧은 포커스 이탈(1.5초 이내)은 "참고"로만 기록돼요.'));
   }
   async function manualAsk(sid, sign) {
@@ -75,7 +77,8 @@ export async function studentModal(aid, sid, hooks = {}) {
   }
 
 export function openLive(aid) {
-  const w = window.open(location.origin + location.pathname + '#/live/' + aid, 'live-' + aid, 'popup=yes,width=1360,height=860');
+  let cls = 'all'; try { cls = sessionStorage.getItem('sh_cls') || 'all'; } catch (e) { }
+  const w = window.open(location.origin + location.pathname + '#/live/' + aid + (/^\d{2}$/.test(cls) ? '/' + cls : ''), 'live-' + aid, 'popup=yes,width=1360,height=860');
   if (!w) toast('팝업이 차단됐어요. 주소창의 팝업 허용을 눌러 주세요.', 'bad');
   else w.focus();
 }

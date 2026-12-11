@@ -61,12 +61,25 @@ async function editTab(data) {
   const sAuto = h('input', { type: 'checkbox', checked: !!a.settings.autoDeduct });
   const sPlan = h('textarea', { rows: 6, maxlength: 20000, placeholder: '수행평가 계획안(평가 요소·기준·점수)을 붙여 넣거나 파일로 올리세요. AI가 활동지와 문항을 만들 때 참고해요.' }, a.plan || '');
   const planFiles = a.planFiles || [], probFiles = a.problemFiles || [];
-  const fileList = (arr, kind) => h('div', { class: 'small muted' }, arr.length ? '올린 파일: ' + arr.map(f => f.name).join(', ') : '아직 없어요');
+  const fileList = (arr, kind) => arr.length ? h('div', { class: 'small' }, h('div', { class: 'muted' }, '보관 중인 파일 ' + arr.length + '개' + (kind === 'plan' ? ' (읽은 글은 아래 "계획 내용"에 모두 합쳐져 있어요)' : '') + ' — 저장하면 드라이브에 남아요'),
+    arr.map(f => h('div', { class: 'row', style: { margin: '2px 0' } }, h('span', null, '📎 ' + f.name), h('button', { class: 'btn sm danger', title: '이 파일 빼기', onclick: () => removeFile(kind, f) }, '빼기')))) : h('div', { class: 'small muted' }, '아직 없어요');
+  async function removeFile(kind, f) {
+    const arr = kind === 'plan' ? planFiles : probFiles;
+    if (!(await confirmBox("'" + f.name + "' 파일을 뺄까요?" + (kind === 'plan' ? '\n이 파일에서 읽어 온 글도 계획 내용 칸에서 지워요.' : ''), '빼기', 'danger'))) return;
+    if (kind === 'plan' && f.text) { const t = f.text.trim(); sPlan.value = sPlan.value.replace(t, '').replace(/\n{3,}/g, '\n\n').trim(); }
+    const i = arr.findIndex(x => x.id === f.id); if (i >= 0) arr.splice(i, 1);
+    redrawFiles(); if (await persistFiles()) toast('파일을 뺐어요', 'ok');
+  }
   let probText = '', probPdf = null;
   const srcCache = {};   // 파일 id → 읽은 내용(이미 읽은 파일은 다시 내려받지 않음)
   const aiHint = h('input', { class: 'input', placeholder: '예) 서술형 위주로, 총 5문항, 난이도 중' });
   const sheetBox = h('div');
 
+  // 파일을 올리면 원본(드라이브)과 읽은 글을 바로 저장한다: [저장]을 따로 누르거나 다시 올릴 필요가 없다
+  async function persistFiles() {
+    try { await rpc('assessSave', { assess: { id: a.id, plan: sPlan.value, planFiles, problemFiles: probFiles } }); return true; }
+    catch (e) { toast('파일은 올렸지만 저장하지 못했어요: ' + e.message, 'bad', 9000); return false; }
+  }
   async function pickFile(kind, label) {
     const f = await new Promise(res => { const i = h('input', { type: 'file', accept: '.txt,.md,.csv,.docx,.xlsx,.pdf,.hwp,.hwpx' }); i.onchange = () => res(i.files[0]); i.click(); });
     if (!f) return;
@@ -76,23 +89,22 @@ async function editTab(data) {
     catch (e) { return toast(e.message, 'bad', 8000); }
     let up = null;
     try { up = await uploadFile(f, { kind, aid: a.id, mime: f.type || '' }); }
-    catch (e) { toast('원본 파일을 저장하지 못했어요: ' + e.message + ' (내용은 읽었어요)', 'bad', 8000); }
-    const entry = up ? { id: up.id, name: f.name } : null;
-    if (up) srcCache[up.id] = x;
+    catch (e) { return toast('파일을 저장하지 못했어요: ' + e.message, 'bad', 9000); }
+    const entry = { id: up.id, name: f.name, text: x.text ? x.text.slice(0, 12000) : undefined };
+    srcCache[up.id] = x;
     if (kind === 'plan') {
-      if (x.text) sPlan.value = (sPlan.value ? sPlan.value + '\n\n' : '') + x.text;
-      else if (x.pdfB64) toast('PDF 계획안은 AI가 직접 읽어요. (감점 단위·활동지 만들기에 사용)', 'info');
-      if (x.pdfB64) { planPdf = x.pdfB64; probPdf = x.pdfB64; }
-      if (entry) planFiles.push(entry); else readOnlyNames.push(f.name + ' (저장 안 됨)');
-    } else {
-      probText = x.text || ''; probPdf = x.pdfB64 || null;
-      if (entry) probFiles.push(entry); else readOnlyNames.push(f.name + ' (저장 안 됨)');
-    }
-    toast(label + ' 파일을 읽었어요: ' + f.name, 'ok'); redrawFiles();
+      if (x.text && sPlan.value.includes(x.text.trim())) toast('같은 내용이 이미 계획 내용에 들어 있어서 다시 넣지 않았어요.', 'info');
+      else if (x.text) sPlan.value = (sPlan.value ? sPlan.value + '\n\n' : '') + x.text;
+      if (x.pdfB64) planPdf = x.pdfB64;
+      planFiles.push(entry);
+    } else probFiles.push(entry);
+    redrawFiles();
+    const ok = await persistFiles();
+    toast((ok ? '💾 저장했어요: ' : '') + label + ' 파일 ' + f.name + (isHwp ? ' (한글 파일은 AI가 읽지 못해요. PDF로 올려 주세요)' : ok ? ' · 다시 올리지 않아도 돼요' : ''), isHwp ? 'bad' : 'ok', isHwp ? 8000 : 3500);
     if (kind === 'plan') suggestDeduct(true);
   }
   const planFilesEl = h('div'), probFilesEl = h('div'), readOnlyNames = [];
-  const redrawFiles = () => { mount(planFilesEl, fileList(planFiles)); mount(probFilesEl, fileList(probFiles), readOnlyNames.length ? h('div', { class: 'small bad' }, '읽기만 함: ' + readOnlyNames.join(', ')) : null); };
+  const redrawFiles = () => { mount(planFilesEl, fileList(planFiles, 'plan')); mount(probFilesEl, fileList(probFiles, 'prob'), readOnlyNames.length ? h('div', { class: 'small bad' }, '읽기만 함: ' + readOnlyNames.join(', ')) : null); };
   redrawFiles();
 
   // ── 단계·문항 편집기 ──
@@ -102,11 +114,12 @@ async function editTab(data) {
       h('button', { class: 'btn', onclick: () => { a.stages.push({ id: rid(), title: (a.stages.length + 1) + '단계', mode: 'noai', intro: '', questions: [] }); drawStages(); } }, '+ 단계 추가'),
       a.type === 'report_ai' ? h('span', { class: 'muted small' }, '💡 "AI 활용" 단계를 넣으면 시작·종료 비밀번호를 정할 수 있어요.') : null));
   }
+  let drag = null, sdrag = null, movedId = null;   // 끌고 있는 문항 {s, qi} / 끌고 있는 단계 번호 / 방금 옮긴 문항 id
+  const afterMove = id => { movedId = id; drawStages(); const el = document.querySelector('.q.moved'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); setTimeout(() => { movedId = null; document.querySelectorAll('.q.moved').forEach(x => x.classList.remove('moved')); }, 1600); };
   function stageCard(s, si) {
     const sec = secrets[s.id] = secrets[s.id] || { start: '', end: '' };
-    const move = d => { const j = si + d; if (j < 0 || j >= a.stages.length) return; [a.stages[si], a.stages[j]] = [a.stages[j], a.stages[si]]; drawStages(); };
-    return h('div', { class: 'card', style: { marginBottom: '12px', borderColor: s.mode === 'ai' ? 'var(--c2)' : '' } },
-      h('div', { class: 'row sp' }, h('b', null, (si + 1) + '단계'), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => move(-1) }, '↑'), h('button', { class: 'btn sm', onclick: () => move(1) }, '↓'), h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox('이 단계를 지울까요?', '지우기', 'danger')) { a.stages.splice(si, 1); drawStages(); } } }, '삭제'))),
+    const el = h('div', { class: 'card stage-drop', style: { marginBottom: '12px', borderColor: s.mode === 'ai' ? 'var(--c2)' : '' } },
+      h('div', { class: 'row sp' }, h('div', { class: 'row' }, h('span', { class: 'drag-handle', draggable: 'true', title: '단계를 끌어서 순서 바꾸기', ondragstart: e => { sdrag = si; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 's'); }, ondragend: () => { sdrag = null; document.querySelectorAll('.stage-drop.drop').forEach(x => x.classList.remove('drop')); } }, '⠿'), h('b', null, (si + 1) + '단계')), h('div', { class: 'row' }, h('button', { class: 'btn sm', title: '이 단계를 위로', disabled: si === 0, onclick: () => { moveStageTo(a.stages, si, si - 1); drawStages(); } }, '▲ 단계'), h('button', { class: 'btn sm', title: '이 단계를 아래로', disabled: si === a.stages.length - 1, onclick: () => { moveStageTo(a.stages, si, si + 1); drawStages(); } }, '▼ 단계'), h('span', { class: 'muted small' }, s.questions.length + '문항'), h('button', { class: 'btn sm danger', onclick: async () => { if (a.stages.length < 2 && !s.questions.length) return; if (await confirmBox('이 단계를 지울까요?' + (s.questions.length ? ' 이 단계의 문항 ' + s.questions.length + '개는 ' + (si > 0 ? '앞' : '다음') + ' 단계로 옮겨져요.' : ''), '지우기', 'danger')) { if (a.stages.length > 1) delStage(a.stages, si); else a.stages.splice(si, 1); drawStages(); } } }, '단계 삭제'))),
       h('div', { class: 'grid g2' }, F('제목', h('input', { class: 'input', value: s.title, onInput: e => s.title = e.target.value })),
         F('생성형 AI', h('select', { onchange: e => { s.mode = e.target.value; drawStages(); } }, h('option', { value: 'noai', selected: s.mode !== 'ai' }, '🔒 사용 금지 (이탈 감지 켜짐)'), h('option', { value: 'ai', selected: s.mode === 'ai' }, '🤖 사용 허용 (이탈 감지 꺼짐)')))),
       F('안내문', h('textarea', { rows: 2, onInput: e => s.intro = e.target.value }, s.intro || '')),
@@ -117,8 +130,28 @@ async function editTab(data) {
         F('AI 활용 안내(학생에게 보임)', h('input', { class: 'input', value: s.aiHint || '', onInput: e => s.aiHint = e.target.value, placeholder: '예) ChatGPT·Gemini·Claude 사용 가능' }))) : null,
       s.questions.map((q, qi) => questionCard(s, q, qi)),
       h('button', { class: 'btn sm', onclick: () => { s.questions.push({ id: qid(), type: 'long', prompt: '', points: 10, answerKey: '', rubric: '' }); drawStages(); } }, '+ 문항 추가'));
+    // 문제를 끌어다 이 단계에 놓기
+    el.addEventListener('dragover', e => { if (drag || sdrag != null) { e.preventDefault(); el.classList.add('drop'); } });
+    el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drop'); });
+    el.addEventListener('drop', e => {
+      e.preventDefault(); el.classList.remove('drop');
+      if (sdrag != null) { const f = sdrag; sdrag = null; if (moveStageTo(a.stages, f, si)) drawStages(); return; }
+      if (!drag) return;
+      const q = drag.s.questions[drag.qi]; moveQTo(a.stages, a.stages.indexOf(drag.s), drag.qi, si, a.stages[si].questions.length); drag = null; afterMove(q && q.id);
+    });
+    return el;
   }
   function questionCard(s, q, qi) {
+    const el = questionCardInner(s, q, qi), si = a.stages.indexOf(s), last = a.stages.length - 1;
+    // 다른 문항 위에 놓으면 그 앞자리로 끼워 넣는다
+    el.addEventListener('dragover', e => { if (drag) { e.preventDefault(); e.stopPropagation(); el.classList.add('drop-before'); } });
+    el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drop-before'); });
+    el.addEventListener('drop', e => { if (!drag) return; e.preventDefault(); e.stopPropagation(); el.classList.remove('drop-before'); const mq = drag.s.questions[drag.qi]; moveQTo(a.stages, a.stages.indexOf(drag.s), drag.qi, si, qi); drag = null; afterMove(mq && mq.id); });
+    if (movedId === q.id) el.classList.add('moved');
+    return el;
+  }
+  function questionCardInner(s, q, qi) {
+    const si0 = a.stages.indexOf(s), firstQ = si0 === 0 && qi === 0, lastQ = si0 === a.stages.length - 1 && qi === s.questions.length - 1;
     const hasC = () => q.criteria && q.criteria.length;
     const ptsInp = h('input', { class: 'input', type: 'number', min: 0, step: '0.5', value: q.points, onInput: e => q.points = Number(e.target.value) });
     const lvInp = h('input', { class: 'input', value: (q.levels || []).join(','), placeholder: '예) 10,8,6,4,0', onInput: e => q.levels = e.target.value.split(',').map(x => Number(x.trim())).filter(x => x >= 0 && isFinite(x) && e.target.value.trim()) });
@@ -135,7 +168,7 @@ async function editTab(data) {
     }
     drawCrit(); sync();
     return h('div', { class: 'q' },
-      h('div', { class: 'row sp' }, h('b', null, 'Q' + (qi + 1)), h('div', { class: 'row' }, a.stages.length > 1 ? h('select', { class: 'sm', 'aria-label': '다른 단계로 옮기기', title: '다른 단계로 옮기기', onchange: e => { moveQ(a.stages, a.stages.indexOf(s), qi, Number(e.target.value)); drawStages(); } }, stageOpts(a.stages, a.stages.indexOf(s))) : null, qi > 0 ? h('button', { class: 'btn sm', title: '이 문항부터 새 단계로 나눠요', onclick: () => { splitAt(a.stages, a.stages.indexOf(s), qi); drawStages(); } }, '✂ 여기서 단계 나누기') : null, h('button', { class: 'btn sm hot', onclick: async ev => { ev.target.disabled = true; try { const nq = await regenQ(q); if (nq) { s.questions[qi] = nq; } } catch (e) { toast(e.message, 'bad'); } drawStages(); } }, '🔄 AI로 이 문항 다시'), h('button', { class: 'btn sm danger', onclick: () => { s.questions.splice(qi, 1); drawStages(); } }, '삭제'))),
+      h('div', { class: 'row sp' }, h('b', null, 'Q' + (qi + 1)), h('div', { class: 'row' }, h('button', { class: 'btn sm', title: '문항을 위로 (단계 맨 위면 앞 단계로)', 'aria-label': '위로', disabled: firstQ, onclick: () => { if (moveQBy(a.stages, si0, qi, -1)) afterMove(q.id); } }, '▲'), h('button', { class: 'btn sm', title: '문항을 아래로 (단계 맨 아래면 다음 단계로)', 'aria-label': '아래로', disabled: lastQ, onclick: () => { if (moveQBy(a.stages, si0, qi, 1)) afterMove(q.id); } }, '▼'), h('span', { class: 'drag-handle', draggable: 'true', title: '끌어서 다른 단계로 옮기기', ondragstart: e => { drag = { s, qi }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'q'); }, ondragend: () => { drag = null; document.querySelectorAll('.stage-drop.drop').forEach(x => x.classList.remove('drop')); } }, '⠿ 끌어서 이동'), a.stages.length > 1 ? h('label', { class: 'small muted' }, '단계 이동 ', h('select', { class: 'sm', 'aria-label': '다른 단계로 옮기기', onchange: e => { moveQ(a.stages, a.stages.indexOf(s), qi, Number(e.target.value)); drawStages(); } }, stageOpts(a.stages, a.stages.indexOf(s)))) : null, qi > 0 ? h('button', { class: 'btn sm', title: '이 문항부터 새 단계로 나눠요', onclick: () => { splitAt(a.stages, a.stages.indexOf(s), qi); drawStages(); } }, '✂ 여기서 단계 나누기') : null, h('button', { class: 'btn sm hot', onclick: async ev => { ev.target.disabled = true; try { const nq = await regenQ(q); if (nq) { s.questions[qi] = nq; } } catch (e) { toast(e.message, 'bad'); } drawStages(); } }, '🔄 AI로 이 문항 다시'), h('button', { class: 'btn sm danger', onclick: () => { s.questions.splice(qi, 1); drawStages(); } }, '삭제'))),
       h('div', { class: 'grid g3' },
         F('유형', h('select', { onchange: e => { q.type = e.target.value; if (q.type === 'mcq') { q.criteria = undefined; if (!q.choices) q.choices = ['', '', '', '']; } drawStages(); } }, [['short', '단답형'], ['long', '서술형'], ['mcq', '객관식']].map(([v, l]) => h('option', { value: v, selected: q.type === v }, l)))),
         F('배점', ptsInp), F('허용 점수(쉼표, 선택)', lvInp, '평가계획에 있는 점수만 쓰도록 제한')),
@@ -164,23 +197,46 @@ async function editTab(data) {
     }
     return { texts, pdfs, skipped };
   }
-  // 계획안(입력칸·저장된 계획안 파일)과 문제 파일을 모아 AI에 보낼 자료를 만든다.
+  // 저장돼 있는 글(계획 내용 칸 + 파일에서 읽어 둔 글)을 모은다. 다시 올리거나 내려받지 않는다. PDF는 서버가 저장된 파일을 직접 읽는다.
   async function gatherSources() {
-    const plan = await loadStored(planFiles), prob = await loadStored(probFiles);
-    const parts = [];
-    const have = sPlan.value.trim();
+    // 예전에 글 없이 저장된 파일만 한 번 읽어 채워 둔다
+    const legacy = [...planFiles, ...probFiles].filter(f => !f.text && !/\.(pdf|hwp|hwpx)$/i.test(f.name));
+    if (legacy.length) { const r = await loadStored(legacy); legacy.forEach(f => { const t = r.texts.find(x => x.name === f.name); if (t) f.text = t.text.slice(0, 12000); }); await persistFiles(); }
+    const parts = [], have = sPlan.value.trim();
     if (have) parts.push('[평가 계획안]\n' + have);
-    for (const t of plan.texts) if (!have || !have.includes(t.text.trim().slice(0, 60))) parts.push('[계획안 파일: ' + t.name + ']\n' + t.text);
-    for (const t of prob.texts) parts.push('[문제 파일: ' + t.name + ']\n' + t.text);
-    if (probText && !prob.texts.length) parts.push('[문제 파일]\n' + probText);
-    const pdfs = [...prob.pdfs, ...plan.pdfs]; if (probPdf && !pdfs.length) pdfs.push(probPdf);
-    return { text: parts.join('\n\n').slice(0, 30000), pdfs: pdfs.slice(0, 2), skipped: [...plan.skipped, ...prob.skipped] };
+    for (const f of planFiles) if (f.text && (!have || !have.includes(f.text.trim().slice(0, 60)))) parts.push('[계획안 파일: ' + f.name + ']\n' + f.text);
+    for (const f of probFiles) if (f.text) parts.push('[문제 파일: ' + f.name + ']\n' + f.text);
+    const hasPdf = [...planFiles, ...probFiles].some(f => /\.pdf$/i.test(f.name));
+    return { text: parts.join('\n\n').slice(0, 30000), pdfs: [], hasPdf, skipped: [] };
   }
   // 구글 설문지처럼 단계(구간) 나누기·문항 옮기기. stages 배열을 직접 바꾼다.
-  const newStage = (stages, mode = 'noai') => ({ id: rid(), title: (stages.length + 1) + '단계', mode, intro: '', questions: [] });
+  function newStage(stages, mode = 'noai') { return { id: rid(), title: (stages.length + 1) + '단계', mode, intro: '', questions: [] }; }
   function splitAt(stages, si, qi) {   // qi번째 문항부터 새 단계로
     const ns = newStage(stages); ns.questions = stages[si].questions.splice(qi);
-    stages.splice(si + 1, 0, ns); stages.forEach((s, i) => { if (/^\d+단계$/.test(s.title)) s.title = (i + 1) + '단계'; });
+    stages.splice(si + 1, 0, ns); renum(stages);
+  }
+  function renum(stages) { stages.forEach((s, i) => { if (/^\d+단계(\s*·.*)?$/.test(s.title || '')) s.title = s.title.replace(/^\d+단계/, (i + 1) + '단계'); }); }
+  // 문항을 위(-1)/아래(+1)로 한 칸. 단계의 맨 위·아래에서는 이웃 단계로 넘어간다.
+  function moveQBy(stages, si, qi, d) {
+    const st = stages[si], arr = st.questions;
+    if (d < 0) {
+      if (qi > 0) { [arr[qi - 1], arr[qi]] = [arr[qi], arr[qi - 1]]; return true; }
+      if (si > 0) { const [q] = arr.splice(qi, 1); stages[si - 1].questions.push(q); return true; }
+      return false;
+    }
+    if (qi < arr.length - 1) { [arr[qi + 1], arr[qi]] = [arr[qi], arr[qi + 1]]; return true; }
+    if (si < stages.length - 1) { const [q] = arr.splice(qi, 1); stages[si + 1].questions.unshift(q); return true; }
+    return false;
+  }
+  // 문항을 to단계의 pos번째 자리에 끼워 넣는다(끌어다 놓기).
+  function moveQTo(stages, si, qi, to, pos) {
+    const [q] = stages[si].questions.splice(qi, 1); if (si === to && qi < pos) pos--;
+    stages[to].questions.splice(Math.max(0, Math.min(pos, stages[to].questions.length)), 0, q);
+  }
+  // 단계 통째로 위/아래(또는 원하는 자리로) 이동
+  function moveStageTo(stages, from, to) {
+    if (from === to || !stages[from] || to < 0 || to >= stages.length) return false;
+    const [st] = stages.splice(from, 1); stages.splice(to, 0, st); renum(stages); return true;
   }
   function moveQ(stages, si, qi, to) {
     if (to === si || !stages[to]) return;
@@ -188,9 +244,9 @@ async function editTab(data) {
   }
   function delStage(stages, si) {   // 문항은 앞 단계(없으면 다음 단계)로 합친다
     const dst = si > 0 ? si - 1 : 1; if (stages[dst]) stages[dst].questions.push(...stages[si].questions);
-    stages.splice(si, 1);
+    stages.splice(si, 1); renum(stages);
   }
-  const stageOpts = (stages, cur) => stages.map((s, i) => h('option', { value: i, selected: i === cur }, (i + 1) + '단계 ' + (s.mode === 'ai' ? '🤖' : '🔒')));
+  function stageOpts(stages, cur) { return stages.map((s, i) => h('option', { value: i, selected: i === cur }, (i + 1) + '단계 ' + (s.mode === 'ai' ? '🤖' : '🔒'))); }
   const stripQ = q => { const c = JSON.parse(JSON.stringify(q)); delete c._edit; return c; };
   // 문항 하나를 AI가 다시 만든다(교사 요청 반영). 취소하면 null
   async function regenQ(q) {
@@ -214,6 +270,8 @@ async function editTab(data) {
         h('div', { class: 'row' },
           h('button', { class: 'btn sm', onclick: () => { q._edit = !q._edit; draw(); } }, q._edit ? '✔ 수정 끝' : '✏️ 수정'),
           h('button', { class: 'btn sm hot', onclick: async ev => { ev.target.disabled = true; try { const nq = await regenQ(q); if (nq) st.questions[qi] = nq; } catch (e) { toast(e.message, 'bad'); } draw(); } }, '🔄 AI로 다시'),
+          h('button', { class: 'btn sm', title: '위로', 'aria-label': '위로', disabled: si === 0 && qi === 0, onclick: () => { moveQBy(sheet.stages, si, qi, -1); draw(); } }, '▲'),
+          h('button', { class: 'btn sm', title: '아래로', 'aria-label': '아래로', disabled: si === sheet.stages.length - 1 && qi === st.questions.length - 1, onclick: () => { moveQBy(sheet.stages, si, qi, 1); draw(); } }, '▼'),
           h('select', { class: 'sm', 'aria-label': '다른 단계로 옮기기', title: '다른 단계로 옮기기', onchange: e => { moveQ(sheet.stages, si, qi, Number(e.target.value)); draw(); } }, stageOpts(sheet.stages, si)),
           qi > 0 ? h('button', { class: 'btn sm', title: '이 문항부터 새 단계로 나눠요', onclick: () => { splitAt(sheet.stages, si, qi); draw(); } }, '✂ 여기서 단계 나누기') : null,
           h('button', { class: 'btn sm danger', onclick: () => { st.questions.splice(qi, 1); draw(); } }, '빼기')));
@@ -241,6 +299,7 @@ async function editTab(data) {
         sheet.stages.map((st, si) => h('div', { class: 'card', style: { marginBottom: '10px', borderColor: st.mode === 'ai' ? 'var(--c2)' : '' } },
           h('div', { class: 'row sp' }, h('div', { class: 'row grow' }, h('b', null, (si + 1) + '단계'), h('input', { class: 'input', style: { maxWidth: '320px' }, value: st.title, 'aria-label': '단계 제목', onInput: e => st.title = e.target.value })),
             h('div', { class: 'row' }, h('select', { 'aria-label': '생성형 AI 사용 여부', onchange: e => { st.mode = e.target.value; draw(); } }, h('option', { value: 'noai', selected: st.mode !== 'ai' }, '🔒 AI 사용 금지 (이탈 감지)'), h('option', { value: 'ai', selected: st.mode === 'ai' }, '🤖 AI 사용 허용 구간')),
+              h('button', { class: 'btn sm', title: '이 단계를 위로', disabled: si === 0, onclick: () => { moveStageTo(sheet.stages, si, si - 1); draw(); } }, '▲ 단계'), h('button', { class: 'btn sm', title: '이 단계를 아래로', disabled: si === sheet.stages.length - 1, onclick: () => { moveStageTo(sheet.stages, si, si + 1); draw(); } }, '▼ 단계'),
               sheet.stages.length > 1 ? h('button', { class: 'btn sm danger', title: '이 단계를 없애고 문항은 앞 단계로 합쳐요', onclick: () => { delStage(sheet.stages, si); draw(); } }, '단계 삭제') : null)),
           st.mode === 'ai' ? h('p', { class: 'small', style: { color: 'var(--c2)' } }, '🤖 이 구간에서는 이탈 감지가 꺼지고, 시작·종료 비밀번호는 적용 후 편집기에서 정해요.') : null,
           st.intro ? h('p', { class: 'muted small' }, st.intro) : null, st.questions.length ? st.questions.map((q, qi) => qItem(st, q, qi, si)) : h('p', { class: 'muted small' }, '문항이 없어요. 다른 단계의 문항에서 이 단계로 옮겨 오세요.'))),
@@ -253,33 +312,34 @@ async function editTab(data) {
     return sheet;
   }
   async function generate() {
-    const btn = document.getElementById('gen-btn'); btn.disabled = true; btn.textContent = '📂 저장된 파일을 읽는 중…';
+    const btn = document.getElementById('gen-btn'); btn.disabled = true; btn.textContent = '✨ Claude가 활동지를 만드는 중…';
     const reset = () => { btn.disabled = false; btn.textContent = '✨ AI로 활동지 만들기'; };
     try {
-      const src = await gatherSources();
-      if (!src.text.trim() && !src.pdfs.length) {
-        reset();
-        return toast('읽을 수 있는 계획안·문제 내용이 없어요.' + (src.skipped.length ? ' 읽지 못한 파일: ' + src.skipped.join(' / ') : ' 계획안·문제 파일을 올리고 [저장]을 누르거나, 계획 내용 칸에 글을 넣어 주세요.'), 'bad', 10000);
-      }
-      btn.textContent = '✨ Claude가 활동지를 만드는 중…';
-      const r = await rpc('aiGenerateSheet', { aid: a.id, text: src.text, pdfs: src.pdfs, hint: aiHint.value });
+      const src = await gatherSources();   // 저장된 파일·계획 내용을 그대로 사용(다시 올릴 필요 없음)
+      const r = await rpc('aiGenerateSheet', { aid: a.id, text: src.text, hint: aiHint.value });
       reset();
-      const note = (r.mock ? '모의 AI로 만든 예시예요. Claude API 키를 넣으면 계획안·문제 내용에 맞게 만들어져요. ' : '') + (src.skipped.length ? '읽지 못한 파일: ' + src.skipped.join(' / ') : '');
-      const done = await previewSheet(r.sheet, note.trim());
+      const done = await previewSheet(r.sheet, r.mock ? '모의 AI로 만든 예시예요. Claude API 키를 넣으면 계획안·문제 내용에 맞게 만들어져요.' : '');
       if (!done) return toast('미리보기를 버렸어요. 기존 활동지는 그대로예요.', 'info');
-      if (a.stages.length && !(await confirmBox('지금 있는 활동지를 이 활동지로 바꿀까요?', '바꾸기', 'danger'))) return;
-      a.title = done.title || a.title; sTitle.value = a.title; a.intro = done.intro; sIntro.value = done.intro || '';
-      a.stages = done.stages.map(st => Object.assign({}, st, { id: rid(), questions: st.questions.map(q => Object.assign({}, q, { id: qid() })) }));
-      drawStages(); toast('활동지를 적용했어요. 아래에서 더 고치고 [저장]을 눌러 주세요.', 'ok');
+      const newStages = done.stages.map(st => Object.assign({}, st, { id: rid(), questions: st.questions.map(q => Object.assign({}, q, { id: qid() })) }));
+      let how = 'replace';
+      const oldN = a.stages.reduce((n, st) => n + st.questions.length, 0);
+      if (oldN) {
+        const nN = newStages.reduce((n, st) => n + st.questions.length, 0);
+        how = await modal({ title: '이전에 만든 문제는 어떻게 할까요?', body: [h('p', null, '지금 활동지에는 이미 문제 ' + oldN + '개가 있고, 새로 만든 문제는 ' + nN + '개예요.'), h('p', { class: 'muted small' }, '삭제를 고르면 이전 문제는 사라져요(학생이 이미 푼 답은 그대로 남아요). 모르겠으면 "이전 문제 아래에 추가"를 고르고 나중에 정리해도 돼요.')],
+          actions: [{ label: '취소(새 문제 버리기)', value: null }, { label: '이전 문제 아래에 추가', value: 'append' }, { label: '이전 문제 삭제하고 교체', kind: 'danger', value: 'replace' }], dismissable: false });
+        if (!how) return toast('적용하지 않았어요. 기존 활동지는 그대로예요.', 'info');
+      }
+      if (how === 'replace') { a.title = done.title || a.title; sTitle.value = a.title; a.intro = done.intro; sIntro.value = done.intro || ''; a.stages = newStages; }
+      else a.stages.push(...newStages);
+      drawStages(); toast(how === 'replace' ? '활동지를 새 문제로 바꿨어요. 아래에서 더 고치고 [저장]을 눌러 주세요.' : '새 문제를 아래에 추가했어요. 단계 사이로 옮겨 정리하고 [저장]을 눌러 주세요.', 'ok');
     } catch (e) { reset(); toast(e.message, 'bad', 9000); }
   }
   async function suggestDeduct(auto) {
-    if (!sPlan.value.trim() && !planPdf && !planFiles.length) { if (!auto) toast('평가 계획안을 먼저 올려 주세요.', 'bad'); return; }
+    if (!sPlan.value.trim() && !planFiles.length) { if (!auto) toast('평가 계획안을 먼저 올려 주세요.', 'bad'); return; }
     mount(deductBox, h('span', { class: 'muted small' }, '🔍 계획안에서 감점(이탈) 규정을 찾는 중…'));
     try {
-      const pl = await loadStored(planFiles);
-      const text = [sPlan.value.trim(), ...pl.texts.map(t => t.text)].filter(Boolean).join('\n\n').slice(0, 30000);
-      const r = await rpc('aiSuggestDeduct', { text, pdfB64: planPdf || pl.pdfs[0] });
+      const text = [sPlan.value.trim(), ...planFiles.map(f => f.text)].filter(Boolean).join('\n\n').slice(0, 30000);
+      const r = await rpc('aiSuggestDeduct', { aid: a.id, text });   // PDF는 서버가 저장된 파일을 직접 읽음
       mount(deductBox, h('div', { class: 'note ' + (r.unit ? 'ok' : 'warn') },
         r.unit ? h('div', null, h('b', null, '계획안 기준 제안: 이탈 1건당 −' + r.unit + '점')) : h('div', null, h('b', null, '계획안에서 이탈 감점 규정을 찾지 못했어요')),
         r.quote ? h('div', { class: 'small' }, '근거: “' + r.quote + '”') : null, h('div', { class: 'small muted' }, r.reason), r.bands ? h('div', { class: 'small muted' }, '평가 기준 점수 간격: ' + r.bands) : null,
