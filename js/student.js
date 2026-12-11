@@ -231,7 +231,7 @@ export async function resultView(root, aid) {
     r.feedback ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '💬 피드백'), h('p', { style: { whiteSpace: 'pre-wrap' } }, r.feedback)) : null,
     h('h2', { style: { marginTop: '22px' } }, '📄 내 보고서와 채점'),
     r.items.map((q, i) => h('div', { class: 'q' }, h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), h('span', { class: 'row' }, q.changed ? badge('선생님 조정', 'info') : null, badge(q.score + ' / ' + q.points + '점', q.score >= q.points * .8 ? 'ok' : q.score < q.points * .5 ? 'bad' : 'warn'))),
-      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), q.areas ? h('div', { class: 'tbl-wrap', style: { margin: '6px 0' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '평가 영역'), h('th', { class: 'num' }, '점수'))), h('tbody', null, q.areas.map(a => h('tr', null, h('td', null, a.name), h('td', { class: 'num' }, a.score + ' / ' + a.points)))))) : null, q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
     evBlocks,
     h('div', { class: 'row', style: { marginTop: '14px' } }, r.pdfId ? h('button', { class: 'btn', onclick: async () => { const f = await fileBlob(r.pdfId); download('내_답안.pdf', f.blob); } }, '📄 제출한 답안 PDF') : null));
 }

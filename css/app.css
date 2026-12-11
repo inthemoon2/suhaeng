@@ -153,3 +153,32 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--bg)
 @media (max-width: 640px) { .nav { display: none; } .topbar .nav-m { display: flex; } th, td { padding: 8px; } .card { padding: 16px; } .tabs { border-radius: var(--radius); } }
 @media (min-width: 641px) { .nav-m { display: none !important; } }
 .nav-m { gap: 4px; overflow-x: auto; max-width: 56vw; } .nav-m a { padding: 6px 12px; border-radius: var(--pill); text-decoration: none; color: var(--tx); font-weight: 600; font-size: .85rem; white-space: nowrap; } .nav-m a.on { background: var(--green-light); color: var(--c3); }
+
+/* 실시간 감시판(별도 창): 어두운 카드 보드 */
+.live-mode body { background: #0b1418; }
+.live { min-height: 100vh; background: #0b1418; color: #e8f0ee; padding: 18px clamp(12px, 2vw, 28px); font-variant-numeric: tabular-nums; }
+.live-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.live-title b { font-size: 1.35rem; } .live-sub { margin-left: 12px; font-size: .82rem; color: #8fa6a0; }
+.live-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.live-chip { font: inherit; font-size: .85rem; font-weight: 600; padding: 5px 14px; border-radius: 50px; border: 1px solid rgba(255,255,255,.2); background: transparent; color: #cfe0db; cursor: pointer; }
+.live-chip:hover { background: rgba(255,255,255,.08); } .live-chip.on { background: #00754A; border-color: #00754A; color: #fff; } .live-chip.hot { border-color: #ff6b5e; color: #ff9d94; animation: pulse 1s infinite; }
+.live-note { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .84rem; color: #9db3ad; margin: 4px 0 14px; } .live-note .warn { color: #f0b429; }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
+.live-err, .live-empty { color: #ff9d94; padding: 30px; }
+.lcard { position: relative; border-radius: 16px; border: 1px solid rgba(255,255,255,.12); background: #14232b; padding: 12px 10px 12px; text-align: center; display: flex; flex-direction: column; gap: 2px; min-height: 250px; }
+.lcard.none { opacity: .5; min-height: 120px; } .lcard-none { color: #6f8780; margin-top: 18px; }
+.lcard.done { border-color: rgba(95,216,166,.35); } .lcard.left { border-color: rgba(240,180,41,.6); } .lcard.pasted { box-shadow: inset 0 -4px 0 #f0b429; }
+.lcard.away { border: 2px solid #ff5a4d; background: #2a1210; animation: pulse 1.4s infinite; }
+.lcard-sid { font: inherit; font-family: ui-monospace, Consolas, monospace; font-weight: 800; font-size: 1.3rem; letter-spacing: .08em; color: #fff; background: none; border: 0; cursor: pointer; padding: 2px 6px; border-radius: 8px; } .lcard-sid:hover { background: rgba(255,255,255,.1); }
+.lcard-big { display: flex; justify-content: center; align-items: baseline; gap: 4px; line-height: 1.05; margin-top: 2px; }
+.lcard-big .n { font-size: 3.2rem; font-weight: 800; color: #4ade80; } .lcard-big .u { font-size: .95rem; font-weight: 700; color: #cfe0db; }
+.lcard.left .lcard-big .n { color: #f0b429; } .lcard.away .lcard-big .n { color: #ff6b5e; }
+.lcard-big .cut { margin-left: 6px; font-size: .85rem; font-weight: 700; color: #ff9d94; }
+.lcard-label { font-size: .75rem; letter-spacing: .1em; color: #8fa6a0; }
+.lcard-time { font-size: 1.15rem; font-weight: 600; color: #e8f0ee; }
+.lcard-paste { margin: 4px auto 2px; padding: 2px 10px; border-radius: 50px; font-size: .78rem; color: #8fa6a0; border: 1px solid rgba(255,255,255,.12); } .lcard-paste.on { color: #1a1300; background: #f0b429; border-color: #f0b429; font-weight: 700; }
+.lcard-state { font-weight: 800; font-size: .95rem; color: #5fd8a6; margin-top: 4px; } .lcard.away .lcard-state { color: #ffb3ab; } .lcard.work .lcard-state { color: #9fd8c4; }
+.lcard-remain { font-size: .8rem; color: #8fa6a0; }
+.lcard-btns { position: absolute; right: 8px; top: 40px; display: flex; flex-direction: column; gap: 6px; }
+.lcard-minus, .lcard-plus { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.7); background: #0b1418; color: #fff; font: inherit; font-weight: 800; font-size: 1.1rem; line-height: 1; cursor: pointer; } .lcard-minus:hover { background: #c82014; border-color: #c82014; } .lcard-plus:hover { background: #00754A; border-color: #00754A; }
+.lcard-minus:active, .lcard-plus:active { transform: scale(.92); }

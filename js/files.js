@@ -8,24 +8,105 @@ export function loadScript(src) {
   return loaded[src];
 }
 
-// ── 엑셀/CSV → 학번 목록 ──
+// ── 엑셀/CSV → 학번 목록 (4자리) ──
+// 지원하는 모양: ① "학번" 열 ② 학년·반·번호가 따로 있는 3열 ③ 머리글 없이 4자리 숫자만 있는 열.
+// 이름 열이 있어도 읽지 않습니다. 여러 시트가 있으면 학번이 나오는 시트를 찾아 읽습니다.
 export async function readRoster(file) {
   if (file.size > 2 * 1024 * 1024) throw new Error('명단 파일은 2MB 이하여야 해요.');
   await loadScript('/vendor/xlsx.full.min.js');
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  const ws = wb.Sheets[wb.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
-  // '학번' 머리글이 있으면 그 열, 없으면 숫자 3~8자리가 가장 많은 열을 사용. 이름 열이 있어도 읽지 않습니다.
-  let col = -1;
-  for (const r of rows.slice(0, 5)) { const i = r.findIndex(c => /학번|id|번호/i.test(String(c))); if (i >= 0) { col = i; break; } }
-  if (col < 0) {
-    const width = Math.max(...rows.map(r => r.length), 1);
-    let best = 0;
-    for (let c = 0; c < width; c++) { const n = rows.filter(r => /^\d{4}$/.test(String(r[c]).trim())).length; if (n > best) { best = n; col = c; } }
+  const cell = v => String(v == null ? '' : v).trim().replace(/\.0+$/, '');
+  const is4 = v => /^\d{4}$/.test(v);
+  const seen = [];
+  for (const name of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' }).map(r => r.map(cell));
+    if (!rows.length) continue;
+    seen.push(name + ' (' + rows.length + '행)');
+    let sids = [];
+    // ① '학번' 머리글
+    for (const [ri, r] of rows.slice(0, 10).entries()) {
+      const c = r.findIndex(x => /학번/.test(x));
+      if (c >= 0) { sids = rows.slice(ri + 1).map(x => cell(x[c])).filter(is4); if (sids.length) break; }
+    }
+    // ② 학년·반·번호 3열 → 4자리로 합치기
+    if (!sids.length) {
+      for (const [ri, r] of rows.slice(0, 10).entries()) {
+        const g = r.findIndex(x => /^학년$/.test(x)), c = r.findIndex(x => /^반$/.test(x)), n = r.findIndex(x => /^번호$/.test(x));
+        if (g >= 0 && c >= 0 && n >= 0) {
+          sids = rows.slice(ri + 1).map(x => { const gg = cell(x[g]).replace(/\D/g, ''), cc = cell(x[c]).replace(/\D/g, ''), nn = cell(x[n]).replace(/\D/g, ''); return gg && cc && nn ? gg + cc + nn.padStart(2, '0') : ''; }).filter(is4);
+          if (sids.length) break;
+        }
+      }
+    }
+    // ③ 머리글과 상관없이 4자리 숫자가 가장 많은 열
+    if (!sids.length) {
+      const width = Math.max(...rows.map(r => r.length), 1);
+      let best = [];
+      for (let c = 0; c < width; c++) { const col = rows.map(r => cell(r[c])).filter(is4); if (col.length > best.length) best = col; }
+      sids = best;
+    }
+    if (sids.length) return [...new Set(sids)];
   }
-  if (col < 0) throw new Error('학번(숫자 3~8자리)이 들어 있는 열을 찾지 못했어요.');
-  const sids = [...new Set(rows.map(r => String(r[col]).trim()).filter(v => /^\d{4}$/.test(v)))];
-  return sids;
+  throw new Error('4자리 학번을 찾지 못했어요. 읽은 시트: ' + (seen.join(', ') || '없음') + '. 학번 열(예: 1107)이 있는지, 또는 학년·반·번호 열이 따로 있는지 확인해 주세요. 양식은 "명단 양식 내려받기"를 써 보세요.');
+}
+export async function downloadRosterTemplate() {
+  await loadScript('/vendor/xlsx.full.min.js');
+  const ws = XLSX.utils.aoa_to_sheet([['학번'], ['1101'], ['1102'], ['1103']]);
+  ws['!cols'] = [{ wch: 10 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '명단');
+  XLSX.writeFile(wb, '학생명단_양식.xlsx');
+}
+
+// ── 문제 엑셀 양식(내려받기 / 바로 가져오기) ──
+const Q_HEAD = ['단계', '구간(AI금지/AI허용)', '유형(객관식/단답형/서술형)', '문제', '보기(여러 개는 / 로 구분)', '정답', '배점', '평가영역(영역:점수, 영역:점수)', '허용점수(쉼표)', '채점기준'];
+export async function downloadQuestionTemplate() {
+  await loadScript('/vendor/xlsx.full.min.js');
+  const rows = [Q_HEAD,
+    ['1단계 · 개념 확인', 'AI금지', '객관식', '다음 중 개인정보 비식별화 방법이 아닌 것은?', '가명처리/범주화/데이터 삭제/원본 공개', '원본 공개', 10, '', '10,0', ''],
+    ['1단계 · 개념 확인', 'AI금지', '단답형', '결측치를 처리하는 방법 두 가지를 쓰세요.', '', '삭제, 평균 대체', 20, '', '20,15,10,5,0', '두 가지 이상 정확히 쓰면 만점'],
+    ['2단계 · 서술형', 'AI금지', '서술형', '데이터 수집 과정에서 지켜야 할 윤리적 원칙을 사례와 함께 설명하세요.', '', '동의, 최소수집, 목적 제한, 보안', 70, '원칙 이해:30, 사례 적절성:20, 논리·표현:20', '', '원칙 2개 이상, 사례, 이유'],
+  ];
+  const guide = [['작성 방법'], ['· 1행(머리글)은 지우지 마세요. 예시 행은 지우고 내 문제를 쓰세요.'], ['· 같은 "단계" 이름이 이어지면 한 단계로 묶여요.'], ['· 구간: AI금지(기본, 이탈 감지 켜짐) 또는 AI허용(생성형 AI 사용 구간).'], ['· 객관식은 보기를 / 로 구분하고 정답에는 보기 글자 그대로(또는 번호)를 쓰세요.'], ['· 평가영역은 "영역:점수"를 쉼표로 이어 써요. 영역 점수의 합이 그 문항의 배점이 되고, 영역별로 채점·수정돼요.'], ['· 허용점수는 평가계획에서 줄 수 있는 점수만 쉼표로 쓰세요(비우면 0.5점 단위). 평가영역을 쓰면 비워 두세요.'], ['· 모든 수행평가는 100점 만점이에요. 배점 합이 100이 아니면 100점으로 환산돼요.']];
+  const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [18, 16, 18, 48, 36, 24, 8, 36, 16, 32].map(w => ({ wch: w }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '문제'); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), '작성 방법');
+  XLSX.writeFile(wb, '문제_양식.xlsx');
+}
+export async function readQuestionSheet(file) {
+  if (file.size > 3 * 1024 * 1024) throw new Error('파일은 3MB 이하여야 해요.');
+  await loadScript('/vendor/xlsx.full.min.js');
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const name = wb.SheetNames.find(n => /문제/.test(n)) || wb.SheetNames[0];
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' }).map(r => r.map(c => String(c == null ? '' : c).trim()));
+  const hi = rows.findIndex(r => r.some(c => /^문제$/.test(c)));
+  if (hi < 0) throw new Error('"문제" 열이 있는 머리글 행을 찾지 못했어요. 문제 엑셀 양식을 내려받아 써 주세요.');
+  const col = re => rows[hi].findIndex(c => re.test(c));
+  const C = { stage: col(/^단계/), zone: col(/^구간/), type: col(/^유형/), q: col(/^문제$/), ch: col(/^보기/), ans: col(/^정답/), pts: col(/^배점/), area: col(/^평가영역/), lv: col(/^허용점수/), rub: col(/^채점기준/) };
+  const get = (r, k) => (C[k] >= 0 ? r[C[k]] || '' : '');
+  const stages = [], warns = []; let cur = null;
+  for (const [i, r] of rows.slice(hi + 1).entries()) {
+    const prompt = get(r, 'q'); if (!prompt) continue;
+    const title = get(r, 'stage') || (cur ? cur.title : '1단계');
+    const zone = /허용|AI\s*O|^ai$/i.test(get(r, 'zone')) && !/금지/.test(get(r, 'zone')) ? 'ai' : 'noai';
+    if (!cur || cur.title !== title || cur.mode !== zone) { cur = { title, mode: zone, intro: '', questions: [] }; stages.push(cur); }
+    const t = get(r, 'type'); const type = /객관|mcq/i.test(t) ? 'mcq' : /서술|long/i.test(t) ? 'long' : 'short';
+    const q = { type, prompt, answerKey: get(r, 'ans'), rubric: get(r, 'rub') };
+    if (type === 'mcq') {
+      q.choices = get(r, 'ch').split(/[\/\n|]/).map(x => x.trim()).filter(Boolean);
+      const n = Number(q.answerKey); if (Number.isInteger(n) && n >= 1 && n <= q.choices.length) q.answerKey = q.choices[n - 1];
+      if (q.choices.length < 2) warns.push((i + 1) + '번째 문제: 보기가 2개 이상 필요해요');
+      if (q.answerKey && !q.choices.includes(q.answerKey)) warns.push((i + 1) + '번째 문제: 정답이 보기에 없어요');
+    }
+    const crit = type === 'mcq' ? [] : get(r, 'area').split(/[,，\n]/).map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^(.+?)\s*[:：]\s*(\d+(?:\.\d+)?)$/); return m ? { name: m[1].trim(), points: Number(m[2]) } : null; }).filter(Boolean);
+    if (crit.length) { q.criteria = crit; q.points = crit.reduce((n, c) => n + c.points, 0); }
+    else {
+      q.points = Number(get(r, 'pts')); if (!isFinite(q.points) || q.points <= 0) { q.points = 10; warns.push((i + 1) + '번째 문제: 배점이 없어 10점으로 넣었어요'); }
+      const lv = get(r, 'lv').split(/[,，\s]+/).map(Number).filter(x => isFinite(x) && x >= 0 && x <= q.points);
+      if (lv.length) q.levels = [...new Set(lv)].sort((a, b) => b - a);
+    }
+    cur.questions.push(q);
+  }
+  if (!stages.length) throw new Error('읽을 수 있는 문제가 없어요. "문제" 열에 내용을 채워 주세요.');
+  return { stages, warns };
 }
 
 // ── 계획안·문제 파일 → AI에 보낼 내용 ──

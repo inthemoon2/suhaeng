@@ -1,6 +1,6 @@
 import { h, mount, toast, modal, confirmBox, badge, loadingEl, TYPE_INFO, download, csv, clsLabel, promptBox } from './ui.js';
 import { rpc, uploadFile } from './api.js';
-import { readRoster, extractForAI } from './files.js';
+import { readRoster, extractForAI, downloadRosterTemplate } from './files.js';
 
 // ───────────────── 교사 대시보드 ─────────────────
 export async function homeView(root) {
@@ -37,7 +37,8 @@ export async function rosterView(root) {
     const issuedBox = h('div');
     const dz = h('div', { class: 'card', style: { borderStyle: 'dashed' } },
       h('h3', null, '📥 학생 명단 올리기 (엑셀·CSV)'), h('p', { class: 'muted' }, '학번 열만 읽어요. 이름은 읽지도, 저장하지도 않아요. 학번은 암호화되어 저장됩니다.'),
-      h('input', { type: 'file', accept: '.xlsx,.xls,.csv', onchange: async e => {
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => downloadRosterTemplate().catch(er => toast(er.message, 'bad')) }, '📄 명단 양식 내려받기')),
+      h('input', { type: 'file', accept: '.xlsx,.xls,.csv', style: { marginTop: '8px' }, onchange: async e => {
         const f = e.target.files[0]; if (!f) return;
         try {
           const sids = await readRoster(f);
@@ -45,7 +46,7 @@ export async function rosterView(root) {
           const r = await rpc('rosterUpload', { rows: sids.map(s => ({ sid: s })) });
           toast(r.issued.length + '명 등록 완료' + (r.skipped.length ? ' (건너뜀 ' + r.skipped.length + ')' : ''), 'ok');
           showIssued(r.issued); await draw();
-        } catch (er) { toast(er.message, 'bad'); }
+        } catch (er) { toast(er.message, 'bad', 9000); }
         e.target.value = '';
       } }),
       h('p', { class: 'small muted' }, '학번은 4자리예요. 예: 1107 = 1학년 1반 7번. 열 머리글이 "학번"이면 자동으로 찾아요.'));
@@ -56,14 +57,23 @@ export async function rosterView(root) {
         h('div', { class: 'tbl-wrap', style: { marginTop: '10px', maxHeight: '260px' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '학번'), h('th', null, '초기 비밀번호'))), h('tbody', null, list.map(x => h('tr', null, h('td', null, x.sid), h('td', { style: { fontFamily: 'monospace', fontSize: '1.1rem' } }, x.pin))))))));
       issuedBox.scrollIntoView({ behavior: 'smooth' });
     }
-    const planInfo = h('div', { class: 'muted small' }, cfg.semesterPlan ? '저장된 계획 ' + cfg.semesterPlan.length + '자' : '아직 없어요');
+    const planFilesTxt = (cfg.semesterPlanFiles || []).map(f => f.name).join(', ');
+    const planInfo = h('div', { class: 'small ' + (cfg.semesterPlan || planFilesTxt ? 'ok' : 'muted') }, (cfg.semesterPlan || planFilesTxt) ? ['✔ 저장됨', cfg.semesterPlan ? ' · 내용 ' + cfg.semesterPlan.length + '자 읽음' : '', planFilesTxt ? ' · 파일: ' + planFilesTxt : ''].join('') : '아직 올린 계획안이 없어요');
     mount(root,
       h('h1', null, '👥 학생 명단 · 학기 계획'),
       h('div', { class: 'grid g2' }, dz,
         h('div', { class: 'card' }, h('h3', null, '📑 학기 수행평가 계획안'), h('p', { class: 'muted' }, 'txt·docx·xlsx·pdf를 올리면 내용을 읽어 저장해요. 각 수행평가의 계획안은 해당 수행평가 화면에서 올려요.'),
-          h('input', { type: 'file', accept: '.txt,.md,.docx,.xlsx,.pdf', onchange: async e => {
+          h('input', { type: 'file', accept: '.txt,.md,.docx,.xlsx,.pdf,.hwp,.hwpx', onchange: async e => {
             const f = e.target.files[0]; if (!f) return;
-            try { const x = await extractForAI(f); if (!x.text) throw new Error('PDF는 각 수행평가 화면에서 올리면 AI가 직접 읽어요. 여기에는 텍스트 파일(docx·txt·xlsx)을 올려 주세요.'); await rpc('cfgSave', { term: cfg.term, semesterPlan: x.text }); await uploadFile(f, { kind: 'semester-plan' }).catch(() => { }); toast('학기 계획안을 저장했어요', 'ok'); draw(); } catch (er) { toast(er.message, 'bad'); }
+            try {
+              let text = '', meta = null; const isDoc = /\.(pdf|hwp|hwpx)$/i.test(f.name);
+              if (!isDoc) { text = (await extractForAI(f)).text || ''; if (!text.trim()) throw new Error('파일에서 읽을 수 있는 글이 없어요.'); }
+              try { const up = await uploadFile(f, { kind: 'semester-plan' }); meta = { id: up.id, name: f.name }; }
+              catch (er) { if (isDoc) throw er; toast('원본 파일 저장은 못 했지만 내용은 저장해요 (' + er.message + ')', 'bad', 7000); }
+              await rpc('cfgSave', { term: cfg.term, semesterPlan: text || undefined, semesterPlanFile: meta });
+              toast(isDoc ? '파일을 저장했어요. PDF·한글 파일은 각 수행평가 화면에서 올리면 AI가 읽어요.' : '학기 계획안을 저장했어요 (' + text.length + '자)', 'ok'); draw();
+            } catch (er) { toast(er.message, 'bad', 9000); }
+            e.target.value = '';
           } }), planInfo)),
       issuedBox,
       h('h2', { style: { marginTop: '24px' } }, '등록된 학생 (' + students.length + '명)'),

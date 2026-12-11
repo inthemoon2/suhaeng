@@ -41,16 +41,36 @@ export async function gradeView(root, aid) {
         h('b', null, s.title, ' ', s.mode === 'ai' ? badge('🤖 AI 구간', 'ai') : ''),
         s.questions.map((q, i) => {
           const it = d.grade.items[q.id] || { auto: null, teacher: null };
-          const allowed = q.levels && q.levels.length ? q.levels : Array.from({ length: Math.floor(q.points * 2) + 1 }, (_, k) => q.points - k * .5);
+          const allowedOf = o => o.levels && o.levels.length ? o.levels : Array.from({ length: Math.floor(o.points * 2) + 1 }, (_, k) => o.points - k * .5);
+          const allowed = allowedOf(q);
+          const crit = q.criteria && q.criteria.length ? q.criteria : null;
+          const aAuto = (it.areas && it.areas.auto) || {}, aTeach = (it.areas && it.areas.teacher) || {};
           const sel = h('select', { 'aria-label': '교사 점수' }, h('option', { value: '' }, '(자동 점수 유지)'), allowed.map(v => h('option', { value: v, selected: it.teacher === v }, v + '점')));
           const reason = h('input', { class: 'input', placeholder: '수정 사유', value: it.reason || '' });
+          const areaSel = {};
+          const areaTable = crit ? h('div', { class: 'tbl-wrap', style: { margin: '8px 0' } }, h('table', null,
+            h('thead', null, h('tr', null, ['평가 영역', '배점', '🤖 자동', '교사 점수', '반영'].map(x => h('th', null, x)))),
+            h('tbody', null, crit.map(c => {
+              const sl = areaSel[c.name] = h('select', { 'aria-label': c.name + ' 교사 점수' }, h('option', { value: '' }, '(자동 유지)'), allowedOf(c).map(v => h('option', { value: v, selected: aTeach[c.name] === v }, v + '점')));
+              const eff = aTeach[c.name] != null ? aTeach[c.name] : (aAuto[c.name] != null ? aAuto[c.name] : 0);
+              return h('tr', null, h('td', null, h('b', null, c.name)), h('td', { class: 'num' }, c.points), h('td', { class: 'num' }, aAuto[c.name] != null ? aAuto[c.name] : '-'), h('td', null, sl), h('td', { class: 'num' }, h('b', null, eff), aTeach[c.name] != null ? badge('수정', 'info') : ''));
+            })),
+            h('tfoot', null, h('tr', null, h('td', null, h('b', null, '합계')), h('td', { class: 'num' }, q.points), h('td', { class: 'num' }, it.auto != null ? it.auto : '-'), h('td'), h('td', { class: 'num' }, h('b', null, (it.teacher != null ? it.teacher : (it.auto || 0)))))))) : null;
           return h('div', { class: 'q' },
             h('div', { class: 'q-head' }, h('span', null, 'Q' + (i + 1) + '. ' + q.prompt), badge(q.points + '점')),
             h('div', { style: { whiteSpace: 'pre-wrap', background: 'var(--card)', padding: '10px', borderRadius: '12px' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(d.answers[q.id])] != null ? q.choices[Number(d.answers[q.id])] : '(무응답)') : (d.answers[q.id] || '(무응답)')),
             q.answerKey ? h('div', { class: 'muted small' }, '정답·핵심: ' + q.answerKey) : null, q.rubric ? h('div', { class: 'muted small' }, '기준: ' + q.rubric) : null,
             h('div', { class: 'row', style: { marginTop: '8px' } }, badge('🤖 자동 ' + (it.auto == null ? '실패' : it.auto + '점'), 'ai'), h('span', { class: 'muted small grow' }, it.why || ''), it.teacher != null ? badge('✏️ 교사 ' + it.teacher + '점', 'info') : null),
-            h('div', { class: 'row', style: { marginTop: '6px' } }, sel, h('span', { class: 'grow' }, reason), h('button', { class: 'btn sm primary', onclick: async () => {
-              try { const v = sel.value === '' ? null : Number(sel.value); if (v != null && it.auto != null && v !== it.auto && !reason.value.trim()) return toast('점수를 바꿀 때는 사유를 적어 주세요.', 'bad'); const r = await rpc('gradeSet', { aid, sid, qid: q.id, score: v, reason: reason.value }); d = await rpc('gradeGet', { aid, sid }); toast('저장했어요 (자동 점수는 기록으로 남아요)', 'ok'); draw(); load(); } catch (e) { toast(e.message, 'bad'); } } }, '저장')));
+            areaTable,
+            h('div', { class: 'row', style: { marginTop: '6px' } }, crit ? null : sel, h('span', { class: 'grow' }, reason), h('button', { class: 'btn sm primary', onclick: async () => {
+              try {
+                if (crit) {
+                  const areas = {}; let changed = false;
+                  for (const c of crit) { const v = areaSel[c.name].value; areas[c.name] = v; if (v !== '' && Number(v) !== (aAuto[c.name] != null ? aAuto[c.name] : 0)) changed = true; }
+                  if (changed && !reason.value.trim()) return toast('점수를 바꿀 때는 사유를 적어 주세요.', 'bad');
+                  await rpc('gradeSet', { aid, sid, qid: q.id, areas, reason: reason.value }); d = await rpc('gradeGet', { aid, sid }); toast('영역별 점수를 저장했어요 (자동 점수는 기록으로 남아요)', 'ok'); draw(); load(); return;
+                }
+                const v = sel.value === '' ? null : Number(sel.value); if (v != null && it.auto != null && v !== it.auto && !reason.value.trim()) return toast('점수를 바꿀 때는 사유를 적어 주세요.', 'bad'); const r = await rpc('gradeSet', { aid, sid, qid: q.id, score: v, reason: reason.value }); d = await rpc('gradeGet', { aid, sid }); toast('저장했어요 (자동 점수는 기록으로 남아요)', 'ok'); draw(); load(); } catch (e) { toast(e.message, 'bad'); } } }, '저장')));
         }),
         d.evidence[s.id] ? h('div', { class: 'ai-zone' }, h('b', null, '🤖 AI 활용 기록'), d.evidence[s.id].links.length ? h('div', null, '대화 링크: ', d.evidence[s.id].links.map(l => [safeLink(l), ' '])) : h('div', { class: 'muted small' }, '링크 없음'), d.evidence[s.id].prompt ? h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, '핵심 프롬프트:\n' + d.evidence[s.id].prompt) : null, d.evidence[s.id].note ? h('div', { class: 'small' }, '검토 메모: ' + d.evidence[s.id].note) : null, h('div', { class: 'thumbs' }, await Promise.all((d.evidence[s.id].images || []).map(async id => h('img', { alt: '프롬프트 캡처', src: await fileDataUrl(id).catch(() => '') }))))) : null)));
       const sc = d.score;

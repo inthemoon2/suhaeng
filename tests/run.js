@@ -189,6 +189,55 @@ test('수행평가는 100점 만점, 반영 비율 합 100 → 학기 환산 100
   for (const sid of sb.students) { const x = sb.total[sid]; if (x) assert.ok(x.weighted >= 0 && x.weighted <= 100, sid + ' ' + x.weighted); }
 });
 
+test('영역별 채점: 영역 허용 점수만, 합계 반영, 취소 가능', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const a = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'solve');
+  const g = (await call('gradeGet', { aid: a.id, sid: '1102' }, t.cookie)).body;
+  const q = g.stages.flatMap(s => s.questions).find(x => x.criteria && x.criteria.length);
+  assert.ok(q, '영역(criteria)이 있는 문항');
+  assert.strictEqual(q.points, q.criteria.reduce((n, c) => n + c.points, 0), '문항 배점 = 영역 점수 합');
+  const bad = await call('gradeSet', { aid: a.id, sid: '1102', qid: q.id, areas: { [q.criteria[0].name]: 999 }, reason: 'x' }, t.cookie);
+  assert.ok(bad.status >= 400, '영역 범위를 벗어난 점수 거부');
+  const ok = await call('gradeSet', { aid: a.id, sid: '1102', qid: q.id, areas: Object.fromEntries(q.criteria.map(c => [c.name, c.levels[0]])), reason: '테스트' }, t.cookie);
+  assert.strictEqual(ok.body.item.teacher, q.points, '모든 영역 만점이면 합계도 만점');
+  await call('gradeSet', { aid: a.id, sid: '1102', qid: q.id, areas: null }, t.cookie);
+});
+test('이탈 차감 단위: 기본은 미설정, 계획안에서 감점 규정을 찾아 제안', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const made = await call('assessCreate', { type: 'solve', title: '새 평가' }, t.cookie);
+  const got = (await call('assessGet', { aid: made.body.assess.id }, t.cookie)).body.assess;
+  assert.strictEqual(got.settings.deductUnit, 0, '임의의 2점·4점이 기본으로 들어가면 안 됨');
+  const s1 = (await call('aiSuggestDeduct', { text: '시험 중 다른 창으로 이동하는 이탈 1회당 3점 감점한다.' }, t.cookie)).body;
+  assert.strictEqual(s1.unit, 3);
+  const s2 = (await call('aiSuggestDeduct', { text: '평가 기준: 상 10점, 중 7점, 하 4점' }, t.cookie)).body;
+  assert.strictEqual(s2.unit, null, '규정이 없으면 지어내지 않음');
+});
+test('교사 파일 업로드: 브라우저가 mime을 비워 보내도 확장자로 인식', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const zip = Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 0, 0]).toString('base64');
+  const r = await call('fileUpload', { name: '계획안.xlsx', mime: '', b64: zip, kind: 'plan' }, t.cookie);
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  const bad = await call('fileUpload', { name: 'x.exe', mime: '', b64: zip }, t.cookie);
+  assert.ok(bad.status >= 400, '허용하지 않는 확장자 거부');
+  const pdf = Buffer.from('%PDF-1.4\n').toString('base64');
+  assert.strictEqual((await call('fileUpload', { name: '계획.pdf', mime: '', b64: pdf, kind: 'plan' }, t.cookie)).status, 200);
+});
+
+test('AI 활동지: 읽을 내용이 없으면 이유를 알려 주고, 문항 하나만 다시 만들 수 있음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const a = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'solve');
+  const none = await call('aiGenerateSheet', { aid: a.id, text: '', pdfs: [] }, t.cookie);
+  assert.ok(none.status >= 400 && /읽을 수 있는 내용/.test(none.body.error || ''), JSON.stringify(none.body));
+  const ok = await call('aiGenerateSheet', { aid: a.id, text: '수행평가 계획: 데이터 윤리, 서술형 3문항, 100점', pdfs: [] }, t.cookie);
+  assert.strictEqual(ok.status, 200);
+  const q = ok.body.sheet.stages[0].questions[0];
+  const re = await call('aiRegenQuestion', { aid: a.id, text: '계획', pdfs: [], instruction: '더 쉽게', question: q }, t.cookie);
+  assert.strictEqual(re.status, 200, JSON.stringify(re.body));
+  assert.ok(re.body.question.prompt && re.body.question.points > 0);
+  const stu = await call('demoLogin', { role: 's', sid: '1101' });
+  assert.ok((await call('aiRegenQuestion', { aid: a.id, question: q }, stu.cookie)).status >= 400, '학생은 못 씀');
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }
