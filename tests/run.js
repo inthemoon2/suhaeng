@@ -165,7 +165,7 @@ test('성적표(scoreboard)는 학번을 평문 키로 노출하되 암호화 �
   for (const c of ['student', 'attempt', 'grade', 'team', 'setuk', 'assess', 'actlog', 'plog']) {
     for (const d of await S.backend().list(c)) {
       n++;
-      assert.ok(!/(?<![0-9A-Za-z+\/=_-])11(0\d|1\d|20)(?![0-9A-Za-z+\/=_-])/.test(d.id + ' ' + JSON.stringify(d.data)), c + '/' + d.id + ' 에 학번 평문이 있음');
+      assert.ok(!/(?<![0-9A-Za-z+\/=_-])11(0\d|1\d|2[0-3])(?![0-9A-Za-z+\/=_-])/.test(d.id + ' ' + JSON.stringify(d.data)), c + '/' + d.id + ' 에 학번 평문이 있음');
     }
   }
   assert.ok(n > 20, '저장 문서가 있어야 검사가 의미 있음: ' + n);
@@ -432,6 +432,83 @@ test('팀 프로젝트: 파일로만 올린 평가계획서도 AI 기능이 읽�
   await call('assessSave', { assess: { id: aid, plan: '', planFiles: [{ id: 'filepdf01', name: '계획안.pdf' }] } }, t.cookie);
   const g3 = await call('teamGenScoring', { aid }, t.cookie); assert.ok(g3.status >= 400 && /PDF/.test(g3.body.error), g3.body.error);
   await call('assessSave', { assess: { id: aid, plan: cur.plan || '', planFiles: cur.planFiles || [] } }, t.cookie);
+});
+
+test('이해도 평가: 맡은 역할 수만큼 개별 제한 시간(역할당 시간은 교사가 수정)', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const qid = aid + '_quiz';
+  const AS = require('../lib/actions_assess'), lim = AS.helpers.limitMinFor;
+  assert.strictEqual(lim({ roleScoped: true, settings: { perRoleMin: 20, durationMin: 30 } }, 1), 20);
+  assert.strictEqual(lim({ roleScoped: true, settings: { perRoleMin: 20, durationMin: 30 } }, 2), 40);
+  assert.strictEqual(lim({ roleScoped: true, settings: { perRoleMin: 15, durationMin: 30 } }, 2), 30, '교사가 역할당 시간을 바꾸면 반영');
+  assert.strictEqual(lim({ roleScoped: true, settings: { perRoleMin: 0, durationMin: 30 } }, 2), 30, '0이면 고정 시간');
+  assert.strictEqual(lim({ roleScoped: false, settings: { durationMin: 25 } }, 2), 25, '일반 수행평가는 그대로');
+  await call('assessSave', { assess: { id: qid, status: 'open', settings: { perRoleMin: 999, durationMin: 20, leaveDetect: true } } }, t.cookie);
+  const qa = (await call('assessGet', { aid: qid }, t.cookie)).body.assess;
+  assert.strictEqual(qa.settings.perRoleMin, 120, '범위 제한');
+  await call('assessSave', { assess: { id: qid, settings: Object.assign({}, qa.settings, { perRoleMin: 20 }) } }, t.cookie);
+  const ov = (await call('teamOverview', { aid }, t.cookie)).body;
+  const seen = new Set();
+  for (const team of ov.teams) for (const [sid, r] of Object.entries(team.roles || {})) {
+    const n = qa.stages.filter(st => [].concat(r).includes(st.role)).length; if (!n) continue;
+    const s = await call('demoLogin', { role: 's', sid }, null);
+    const info = (await call('attemptInfo', { aid: qid }, s.cookie)).body;
+    if (info.started) continue;   // 이미 시작한 학생은 시작할 때 정해진 시간을 그대로 씀
+    assert.strictEqual(info.durationMin, 20 * n, sid + ' 역할 ' + n + '개 → ' + 20 * n + '분 (실제 ' + info.durationMin + ', roleCount ' + info.roleCount + ')'); seen.add(n);
+  }
+  assert.ok(seen.size >= 1, '검사한 학생이 있어야 함');
+  // 교사가 역할당 시간을 30분으로 바꾸면 새로 시작하는 학생에게 반영
+  const q2 = (await call('assessGet', { aid: qid }, t.cookie)).body.assess;
+  await call('assessSave', { assess: { id: qid, settings: Object.assign({}, q2.settings, { perRoleMin: 30 }) } }, t.cookie);
+  let first = null;
+  for (const [sid, r] of ov.teams.flatMap(x => Object.entries(x.roles || {}))) { if (!qa.stages.some(st => [].concat(r).includes(st.role))) continue; const ss = await call('demoLogin', { role: 's', sid }, null); if (!(await call('attemptInfo', { aid: qid }, ss.cookie)).body.started) { first = [sid, r]; break; } }
+  assert.ok(first, '아직 시작하지 않은 학생');
+  const s2 = await call('demoLogin', { role: 's', sid: first[0] }, null);
+  const n2 = qa.stages.filter(st => [].concat(first[1]).includes(st.role)).length;
+  assert.strictEqual((await call('attemptInfo', { aid: qid }, s2.cookie)).body.durationMin, 30 * n2);
+  const st = await call('attemptStart', { aid: qid }, s2.cookie); assert.strictEqual(st.status, 200, JSON.stringify(st.body));
+  const gv = (await call('attemptGet', { aid: qid }, s2.cookie)).body; const vw = gv.view || gv;
+  assert.strictEqual(vw.deadline - vw.startedAt, 30 * n2 * 60000, '시작할 때 역할 수 × 역할당 시간으로 마감이 정해짐');
+  await call('assessSave', { assess: { id: qid, settings: Object.assign({}, q2.settings, { perRoleMin: 20 }) } }, t.cookie);
+});
+
+test('역할 정리: 문제 정의는 공동 활동으로 빼고 데이터 수집·전처리는 한 역할로', async () => {
+  const D = require('../lib/domain');
+  const r = D.tidyRoles([
+    { id: 'a1', name: '조장(프로젝트 매니저)', leader: true, desc: '', guide: '• 일정 관리', tguide: '' },
+    { id: 'a2', name: '사회 문제 정의 담당', guide: '', tguide: '' },
+    { id: 'a3', name: '데이터 수집 담당', desc: 'x', guide: '• 자료 모으기', tguide: '• 출처 확인' },
+    { id: 'a4', name: '데이터 전처리 담당', desc: 'y', guide: '• 결측치 처리', tguide: '• 처리 기록' },
+    { id: 'a5', name: '분석·시각화 담당', guide: '', tguide: '' }
+  ]);
+  assert.deepStrictEqual(r.roles.map(x => x.name), ['조장(프로젝트 매니저)', '데이터 수집·전처리 담당', '분석·시각화 담당']);
+  assert.deepStrictEqual(r.droppedNames, ['사회 문제 정의 담당']); assert.strictEqual(r.idMap.a4, 'a3');
+  assert.ok(r.roles[1].guide.includes('자료 모으기') && r.roles[1].guide.includes('결측치 처리'), '두 역할의 안내가 합쳐짐');
+  assert.strictEqual(D.tidyRoles([{ id: 'b1', name: '조장', leader: true }, { id: 'b2', name: '데이터 수집 담당' }]).changed, false, '역할이 하나뿐이면 그대로');
+  assert.ok(D.tidyRoles([{ id: 'c1', name: '조장', leader: true }, { id: 'c2', name: '문제 정의 및 분석 담당' }]).roles.length === 2, '다른 일도 맡으면 빼지 않음');
+  // 서버: 추가한 역할을 정리(학생이 고른 역할은 합쳐진 역할로 옮겨 줌)
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const add = async (id, name) => call('teamRoleSave', { aid, role: { id, name, desc: 'd', guide: '• 안내', leader: false } }, t.cookie);
+  await add('pdef01', '사회 문제 정의 담당'); await add('dcol01', '데이터 수집 담당'); await add('dpre01', '데이터 전처리 담당');
+  const pre = await call('teamRoleTidy', { aid }, t.cookie); assert.strictEqual(pre.status, 200);
+  assert.ok(pre.body.changed && pre.body.preview.droppedNames.includes('사회 문제 정의 담당'));
+  const ap = await call('teamRoleTidy', { aid, apply: true }, t.cookie); assert.strictEqual(ap.status, 200, JSON.stringify(ap.body));
+  const roles = (await call('assessGet', { aid }, t.cookie)).body.assess.team.roles;
+  assert.strictEqual(roles.filter(x => x.name === '데이터 수집·전처리 담당').length, 1);
+  assert.ok(!roles.some(x => /문제 정의/.test(x.name)) && !roles.some(x => x.name === '데이터 전처리 담당'));
+  assert.strictEqual((await call('teamRoleTidy', { aid }, t.cookie)).body.changed, false, '다시 눌러도 변화 없음');
+});
+test('학생 비밀번호 일괄 재발급(체험 모드는 test)과 로그인 잠금 해제', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  for (let i = 0; i < 6; i++) await call('login', { role: 's', sid: '1105', pin: 'wrong' + i });
+  const locked = await call('login', { role: 's', sid: '1105', pin: 'test' }); assert.ok(locked.status >= 400, '5번 틀리면 잠김');
+  const r = await call('pinResetMany', { sids: ['1105', '1106', '1107'] }, t.cookie);
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body)); assert.deepStrictEqual(r.body.issued.map(x => x.pin), ['test', 'test', 'test']);
+  const ok = await call('login', { role: 's', sid: '1105', pin: 'test' }); assert.strictEqual(ok.status, 200, JSON.stringify(ok.body)); assert.strictEqual(ok.body.mustChange, true);
+  const none = await call('pinResetMany', { sids: [] }, t.cookie); assert.ok(none.status >= 400);
+  const stu = await call('pinResetMany', { sids: ['1105'] }, (await call('demoLogin', { role: 's', sid: '1101' })).cookie); assert.ok(stu.status >= 400, '학생은 쓸 수 없음');
 });
 
 (async () => {

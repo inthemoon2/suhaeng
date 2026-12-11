@@ -6,7 +6,7 @@
 ## 빠르게 둘러보기 (체험 모드, 외부 서비스 불필요)
 
 ```powershell
-npm run dev        # http://localhost:3000  (DEMO_MODE=1, 가상 학생 20명: 1101~1120)
+npm run dev        # http://localhost:3000  (DEMO_MODE=1, 가상 학생 23명: 1101~1123)
 npm test           # 자동 테스트
 ```
 

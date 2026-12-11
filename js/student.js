@@ -59,7 +59,7 @@ export async function attemptView(root, aid) {
   const resuming = info.started;
   mount(root, h('div', { class: 'card' },
     h('h1', null, info.title), info.intro ? h('p', null, info.intro) : null,
-    h('div', { class: 'row' }, badge(info.qCount + '문항'), badge(info.points + '점'), info.durationMin ? badge('⏱ ' + info.durationMin + '분') : null, info.leaveDetect ? badge('🔒 이탈 감지', 'warn') : null, info.hasAI ? badge('🤖 AI 활용 구간 있음', 'ai') : null),
+    h('div', { class: 'row' }, badge(info.qCount + '문항'), badge(info.points + '점'), info.durationMin ? badge('⏱ ' + info.durationMin + '분' + (info.roleCount ? ' (역할 ' + info.roleCount + '개 × ' + info.perRoleMin + '분)' : '')) : null, info.leaveDetect ? badge('🔒 이탈 감지', 'warn') : null, info.hasAI ? badge('🤖 AI 활용 구간 있음', 'ai') : null),
     h('p', { class: 'muted' }, resuming ? '이어서 작성할 수 있어요. 아래 버튼을 눌러 계속하세요.' : '준비가 되면 시작 버튼을 눌러 주세요.'),
     h('button', { class: 'btn primary', onclick: begin }, resuming ? '이어서 하기 ▶' : '시작하기 🚀')));
 

@@ -39,7 +39,7 @@ async function loginView() {
       h('label', { class: 'lbl' }, role === 't' ? '교사 비밀번호' : '비밀번호'), pin, msg,
       h('button', { class: 'btn primary', style: { width: '100%', marginTop: '14px' }, type: 'submit' }, '입장하기 ✨'),
       h('p', { class: 'muted small' }, '🔒 학번과 점수는 암호화되어 저장되고, 학교 이름은 어디에도 기록되지 않아요.'),
-      info.demo ? h('div', { class: 'note' }, h('b', null, '🧪 체험 모드'), ' — 가상 학생 20명으로 둘러볼 수 있어요.',
+      info.demo ? h('div', { class: 'note' }, h('b', null, '🧪 체험 모드'), ' — 가상 학생 23명으로 둘러볼 수 있어요.',
         h('div', { class: 'demo-chips' }, h('button', { type: 'button', class: 'chip', onclick: () => go('demo', { role: 't' }) }, '🧑‍🏫 교사로 입장'), (info.sids || []).map(s => h('button', { type: 'button', class: 'chip', onclick: () => go('demo', { role: 's', sid: s }) }, s)))) : null);
   }
   draw();

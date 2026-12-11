@@ -121,6 +121,22 @@ export async function rosterView(root) {
       mount(listBox,
       h('h2', { style: { marginTop: '24px' } }, '등록된 학생 (' + (shown.length === students.length ? students.length + '명' : shown.length + ' / 전체 ' + students.length + '명') + ')'),
       students.length ? classBar(students.map(s => s.sid), () => drawList()) : null,
+      students.length ? h('div', { class: 'row', style: { margin: '8px 0' } },
+        h('button', { class: 'btn', title: '로그인이 안 되는 학생이 많을 때 한꺼번에 초기 비밀번호로 되돌려요', onclick: async () => {
+          if (!shown.length) return;
+          if (!(await confirmBox('지금 보이는 ' + shown.length + '명의 비밀번호를 모두 초기 비밀번호로 되돌릴까요?\n학생이 이미 바꾼 비밀번호도 사라지고, 다음 로그인 때 다시 바꾸게 돼요.', '모두 재발급', 'danger'))) return;
+          const all = []; let done = 0; const sidsAll = shown.map(x => x.sid);
+          try {
+            for (let i = 0; i < sidsAll.length; i += 30) {
+              toast('비밀번호를 다시 만드는 중… ' + done + ' / ' + sidsAll.length);
+              const r = await rpc('pinResetMany', { sids: sidsAll.slice(i, i + 30) }); all.push(...r.issued); done += r.issued.length;
+            }
+            lastIssued = [...lastIssued.filter(x => !all.some(y => y.sid === x.sid)), ...all];
+            const fresh = await rpc('rosterList', {}); students.splice(0, students.length, ...fresh.students); drawList(); showIssued(lastIssued);
+            toast(all.length + '명의 비밀번호를 다시 만들었어요', 'ok');
+          } catch (e) { toast('중간에 멈췄어요(' + done + '명 완료): ' + e.message, 'bad', 8000); }
+        } }, '🔑 보이는 학생 전체 비밀번호 재발급'),
+        h('span', { class: 'muted small' }, '환경변수 INITIAL_PIN이 설정돼 있으면 모두 그 값(예: test)으로 돼요.')) : null,
       students.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '반', '비밀번호 상태', ''].map(x => h('th', null, x)))),
         h('tbody', null, shown.map(s => h('tr', null, h('td', null, s.sid), h('td', null, s.label), h('td', null, s.mustChange ? badge('초기 상태', 'warn') : badge('변경 완료', 'ok')), h('td', null,
           h('button', { class: 'btn sm', onclick: async () => { try { const r = await rpc('pinReset', { sid: s.sid }); await modal({ title: '새 비밀번호', body: [h('p', null, s.sid + ' 학생의 새 비밀번호예요. 지금만 볼 수 있어요.'), h('p', { style: { fontFamily: 'monospace', fontSize: '1.6rem' } }, r.pin)] }); draw(); } catch (e) { toast(e.message, 'bad'); } } }, '비번 재발급'), ' ',

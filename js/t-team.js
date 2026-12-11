@@ -93,6 +93,7 @@ async function tTeams(a, aid, redraw) {
           h('p', { class: 'muted small' }, r.desc), h('pre', { class: 'small', style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: 0 } }, r.guide)));
         const pick = await modal({ title: '🧭 이 프로젝트에 맞는 역할 구성 제안', wide: true, dismissable: false, body: [
           x.mock ? h('div', { class: 'note warn' }, '모의 AI 예시예요. Claude 키를 넣으면 계획서 내용에 맞게 만들어져요.') : null,
+          h('div', { class: 'note' }, '📌 사회문제 정의는 팀원 모두가 함께 하는 활동(기획 페이지)이라 역할로 만들지 않아요. 데이터 수집과 전처리는 한 역할로 묶어서 추천돼요.'),
           h('p', { class: 'muted small' }, '마음에 드는 역할만 체크해서 가져오세요. 가져온 뒤에도 역할마다 고치고 하나씩 저장할 수 있어요. 마음에 들지 않으면 요청을 적고 다시 추천받으세요.'),
           list, F('다시 추천받을 때 요청 (선택)', hintIn)],
           actions: [{ label: '취소', value: null }, { label: '🔄 다시 추천', value: 'again' }, { label: '체크한 역할을 추가', value: 'add' }, { label: '체크한 역할로 전체 교체', kind: 'primary', value: 'replace' }] });
@@ -185,7 +186,7 @@ async function tTeams(a, aid, redraw) {
       h('p', { class: 'muted small' }, '① 학생이 진로 입력 → ② 팀 편성(반 전체가 볼 수 있음) → ③ 역할 안내 읽고 선택 → ④ 시작하면 팀끼리만 볼 수 있고 기획 페이지가 열려요.')),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 규칙 · 역할'),
       h('div', { class: 'row' }, F('팀 최대 인원', maxSize), F('반별 팀 수(권장 6~7)', teamCount), F('한 명이 맡을 수 있는 역할 수', maxRoles, '기본 2개'), F('한 역할을 맡을 수 있는 인원', maxPer, '기본 2명')),
-      h('div', { class: 'note', style: { margin: '10px 0' } }, h('b', null, '🧭 프로젝트 주제에 맞는 역할 구성'), h('p', { class: 'muted small' }, '프로젝트 주제를 적고 [역할 추천받기]를 누르면, 주제와 평가계획서를 바탕으로 이 프로젝트에 맞는 역할·학생 안내·교사 가이드를 만들어 드려요. 역할 이름을 직접 바꾸면 그 이름에 맞게 안내를 다시 쓰라고 알려 드려요.'), h('div', { class: 'row' }, h('div', { class: 'grow' }, topic), h('button', { class: 'btn hot', onclick: ev => suggestRoles(ev.target) }, '✨ 주제에 맞는 역할 추천받기'))),
+      h('div', { class: 'note', style: { margin: '10px 0' } }, h('b', null, '🧭 프로젝트 주제에 맞는 역할 구성'), h('p', { class: 'muted small' }, '프로젝트 주제를 적고 [역할 추천받기]를 누르면, 주제와 평가계획서를 바탕으로 이 프로젝트에 맞는 역할·학생 안내·교사 가이드를 만들어 드려요. 역할 이름을 직접 바꾸면 그 이름에 맞게 안내를 다시 쓰라고 알려 드려요.'), h('div', { class: 'row' }, h('div', { class: 'grow' }, topic), h('button', { class: 'btn hot', onclick: ev => suggestRoles(ev.target) }, '✨ 주제에 맞는 역할 추천받기'), h('button', { class: 'btn', title: '사회문제 정의 역할은 빼고(팀 공동 활동), 데이터 수집·전처리 역할은 하나로 합쳐요', onclick: () => tidyRolesFlow(aid, redraw) }, '🧹 공동 활동·중복 역할 정리')), h('p', { class: 'muted small', style: { marginTop: '6px' } }, '※ 사회문제 정의는 팀원 모두가 함께 하는 활동(기획 페이지)이에요. 특정 학생의 역할로 두지 않고, 데이터 수집과 전처리는 한 역할로 묶어요.')),
       sumBox, rolesBox, h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: async () => { try { await saveTeam(aid, { maxSize: Number(maxSize.value), teamCount: Number(teamCount.value), maxRolesPerStudent: Number(maxRoles.value), maxPerRole: Number(maxPer.value), roles }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 규칙 + 전체 역할 저장')),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 편성 (영역 이름 수정 · 팀원 이동 가능)'), board));
 }
@@ -276,6 +277,21 @@ async function tSessions(a, aid, redraw) {
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🗂 과정 중심 평가 기록 (차시별)'),
       h('p', { class: 'muted' }, '참여도 기본 점수는 ', h('b', null, '4점'), '이에요. 5점(★)은 특별히 우수한 학생을 위해 비워 둔 점수라 근거 메모가 필요해요. 여기에 기록한 내용이 학생의 마지막 과정 평가 정리와 세특 재료에 ', h('b', null, '그대로'), ' 모여요(새로 지어내지 않아요).'),
       h('div', { class: 'note' }, h('b', null, '조장 점검 기록 (참고)'), rv), tbl));
+}
+
+async function tidyRolesFlow(aid, redraw) {
+  let r;
+  try { r = await rpc('teamRoleTidy', { aid }); } catch (e) { return toast(e.message, 'bad'); }
+  if (!r.changed) return toast('정리할 역할이 없어요. (문제 정의 역할 없음 · 데이터 수집/전처리 역할이 하나이거나 이미 합쳐져 있어요)', 'ok', 5000);
+  const P = r.preview;
+  const ok = await modal({ title: '🧹 공동 활동·중복 역할 정리', wide: true, body: [
+    P.droppedNames.length ? h('p', null, '역할에서 뺄 항목(팀 전체가 함께 하는 활동): ', h('b', null, P.droppedNames.join(', '))) : null,
+    P.mergedNames.length ? h('p', null, '하나로 합칠 역할: ', h('b', null, P.mergedNames.join(' + ')), ' → ', h('b', null, '데이터 수집·전처리 담당')) : null,
+    h('p', { class: 'muted small' }, '정리 후 역할: ' + P.roles.join(' / ')),
+    h('p', { class: 'muted small' }, '이미 학생이 고른 역할은 합쳐진 역할로 옮겨 주고, 활동지·이해도 문항도 합쳐요. 뺀 역할의 문항은 삭제돼요.')
+  ], actions: [{ label: '취소', value: false }, { label: '정리하기', kind: 'primary', value: true }] });
+  if (!ok) return;
+  try { await rpc('teamRoleTidy', { aid, apply: true }); toast('역할을 정리했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
 }
 
 // ═════════ 평가계획서 → 점수 구성·평가 기준 ═════════
@@ -375,10 +391,14 @@ async function tPeer(a, aid, redraw) {
   function drawExpl() {
     const on = cfg.targets.filter(t => t.on), planPts = a.team.scoring.peer, wsum = on.reduce((x, t) => x + t.weight, 0);
     mount(explBox,
+      h('div', { class: 'note' }, h('b', null, '📌 누가 누구를 평가하나요? '), h('ul', { style: { margin: '4px 0 0 18px' } },
+        h('li', null, h('b', null, '조원 평가'), ': 같은 조 학생이 조원을 평가해요.'),
+        h('li', null, h('b', null, '조별 발표 후 동료 평가'), ': 학생이 다른 조의 발표를 보고 평가해요(우리 조는 제외).'),
+        h('li', null, h('b', null, '교사 평가'), ': ', h('b', null, '교사가 발표한 학생을 평가'), '해요. 교사를 평가하는 게 아니고, 학생 화면에는 나오지 않아요. 아래 "교사 평가 입력"에서 선생님이 직접 입력해요.'))),
       h('p', { class: 'small' }, '평가마다 만점이 달라서(조원 평가·발표 평가·교사 평가) 먼저 ', h('b', null, '자기 만점 대비 비율(%)'), '로 맞춘 뒤 비중대로 합쳐요. 그 종합(%)이 들어가는 급간의 점수가 동료평가 점수가 돼요.'),
       h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['평가', '만점(문항 합)', '비중', '비율 계산'].map(x => h('th', null, x)))),
         h('tbody', null, on.map(t => h('tr', null, h('td', null, t.label), h('td', { class: 'num' }, mxOf(items[t.id]) || '문항 없음'), h('td', { class: 'num' }, t.weight + '%' + (wsum ? ' (' + Math.round(t.weight / wsum * 1000) / 10 + '%)' : '')),
-          h('td', { class: 'small' }, t.id === 'mate' ? '내가 받은 조원 평가 점수의 평균 ÷ 만점' : t.id === 'class' ? '우리 조가 다른 조에게 받은 발표 평가의 건당 평균 ÷ 만점' : '교사가 준 점수 ÷ 만점')))))),
+          h('td', { class: 'small' }, t.id === 'mate' ? '내가 받은 조원 평가 점수의 평균 ÷ 만점' : t.id === 'class' ? '우리 조가 다른 조에게 받은 발표 평가의 건당 평균 ÷ 만점' : '교사가 그 학생에게 준 점수 ÷ 만점')))))),
       h('p', { class: 'small muted' }, '종합(%) = Σ(비중 × 비율) ÷ Σ(점수가 있는 평가의 비중) → 급간 → 환산 점수(만점 ' + cfg.maxScore + '점). 빠진 평가가 있으면 남은 평가의 비중으로 다시 계산하고 비고에 표시해요.'),
       cfg.maxScore === planPts ? h('div', { class: 'note ok' }, '✔ 환산 만점 ' + cfg.maxScore + '점 = 점수 구성의 동료평가 배점이에요. 급간 점수가 그대로 학생 점수가 돼요.')
         : h('div', { class: 'note bad' }, '⚠ 환산 만점(' + cfg.maxScore + '점)이 점수 구성의 동료평가 배점(' + planPts + '점)과 달라요. 이대로면 비례 환산돼서 평가계획서에 없는 점수가 나올 수 있어요. ',
@@ -426,7 +446,7 @@ async function tPeer(a, aid, redraw) {
   const aggBox = h('div');
   const tAns = {};
   const trows = ov.teams.filter(t => t.members.length).flatMap(t => t.members.map(m => ({ t, m })));
-  const teacherCard = a.team.peer.targets.some(t => t.id === 'teacher' && t.on) && teacherItems.length ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🧑‍🏫 교사 평가 입력'), h('p', { class: 'muted small' }, '팀 단위로 한 번에 채운 뒤 필요한 학생만 바꿀 수 있어요.'),
+  const teacherCard = a.team.peer.targets.some(t => t.id === 'teacher' && t.on) && teacherItems.length ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🧑‍🏫 교사 평가 입력 (교사가 발표·활동 학생을 평가)'), h('p', { class: 'muted small' }, '선생님이 학생의 발표와 활동을 보고 점수를 주는 곳이에요(교사를 평가하는 칸이 아니에요). 학생 화면에는 나오지 않아요. 팀 단위로 한 번에 채운 뒤 필요한 학생만 바꿀 수 있어요.'),
     h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '팀'), h('th', null, '학번'), teacherItems.map(q => h('th', null, q.prompt.slice(0, 14))), h('th', null, ''))), h('tbody', null, trows.map(({ t, m }) => {
       const sels = teacherItems.map(q => h('select', null, h('option', { value: '' }, '-'), q.levels.map(l => h('option', { value: l.score }, l.score + ' ' + l.desc))));
       return h('tr', null, h('td', null, t.area), h('td', null, m), sels.map(s => h('td', null, s)), h('td', null, h('button', { class: 'btn sm', onclick: async () => { try { await rpc('peerTeacherSave', { aid, sids: [m], answers: Object.fromEntries(teacherItems.map((q, i) => [q.id, Number(sels[i].value)]).filter(([, v]) => v || v === 0)) }); toast(m + ' 저장', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장'), ' ', h('button', { class: 'btn sm ghost', title: '같은 팀 모두에게 적용', onclick: async () => { try { const ans = Object.fromEntries(teacherItems.map((q, i) => [q.id, Number(sels[i].value)])); await rpc('peerTeacherSave', { aid, sids: t.members, answers: ans }); toast(t.area + ' 팀 전체 저장', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '팀 전체')));
