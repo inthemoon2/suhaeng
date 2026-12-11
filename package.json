@@ -1,0 +1,12 @@
+{
+  "name": "suhaeng-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "한 링크에서 한 학기 수행평가를 관리하는 플랫폼 (Vercel + Apps Script + Claude)",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "node dev-server.js",
+    "test": "node tests/run.js"
+  },
+  "license": "MIT"
+}

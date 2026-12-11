@@ -1,0 +1,237 @@
+import { h, mount, toast, modal, promptBox, confirmBox, loadingEl, badge, ring, confetti, fmtDur, fmtDate, fmtTime, TYPE_INFO, debounce, safeLink, download } from './ui.js';
+import { rpc, uploadFile, fileDataUrl, fileBlob } from './api.js';
+import { createGuard, preflightCheck } from './guard.js';
+import { domToPdf } from './files.js';
+import { getUser } from './main.js';
+
+// ───────────────── 학생 홈: 한 학기 수행평가 한눈에 ─────────────────
+export async function homeView(root) {
+  const { items } = await rpc('myDashboard');
+  const main = items.filter(x => !x.parent);
+  const done = main.filter(x => x.mine === 'submitted' || x.mine === 'done').length;
+  const u = getUser();
+  mount(root,
+    h('div', { class: 'row sp' },
+      h('div', null, h('h1', null, '안녕하세요, ', h('span', { class: 'grad' }, u.sid), ' 님 👋'), h('p', { class: 'muted' }, '이번 학기 수행평가를 여기서 한눈에 볼 수 있어요.')),
+      h('div', { class: 'row' }, ring(main.length ? done / main.length : 0, done + '/' + main.length, 84), h('span', { class: 'muted small' }, '제출 완료'))),
+    main.length ? h('div', { class: 'grid g2' }, main.map(card)) : h('div', { class: 'card center' }, h('h3', null, '아직 열린 수행평가가 없어요 🌱'), h('p', { class: 'muted' }, '선생님이 수행평가를 열면 여기에 나타나요.')));
+  function card(a) {
+    const ti = TYPE_INFO[a.type];
+    const closed = a.status === 'closed';
+    let label, href, kind = 'primary';
+    if (a.type === 'team') { label = '팀 프로젝트 열기 🚀'; href = '#/team/' + a.id; }
+    else if (a.mine === 'submitted') { label = a.released ? '결과 보기 🎉' : '제출 완료 ✔'; href = a.released ? '#/r/' + a.id : '#/a/' + a.id; kind = a.released ? 'hot' : ''; }
+    else if (a.mine === 'working') { label = '이어서 하기 ✏️'; href = '#/a/' + a.id; }
+    else { label = closed ? '마감됨' : '시작하기 🚀'; href = closed ? null : '#/a/' + a.id; }
+    const el = h('div', { class: 'card hover', style: { '--acc': ti.color }, onclick: () => href && (location.hash = href) },
+      h('div', { class: 'row' }, h('div', { class: 'type-badge' }, ti.icon), h('div', { class: 'grow' }, h('h3', null, a.title), h('div', { class: 'row' }, badge(ti.name), a.due ? badge('마감 ' + a.due) : null, a.score != null ? badge('내 점수 ' + a.score + ' / ' + a.points, 'ok') : null))),
+      h('p', { class: 'muted' }, ti.desc),
+      h('button', { class: 'btn ' + kind, disabled: !href, style: { marginTop: '8px' } }, label));
+    return el;
+  }
+}
+
+// ───────────────── 수행평가 응시 ─────────────────
+export async function attemptView(root, aid) {
+  let view = null, guard = null, beatT = null, timerT = null, destroyed = false, saveStatus = null, lastSaved = 0, busy = false;
+  let dirty = {}, evDirty = null, pdfBlob = null;
+  const info = await rpc('attemptInfo', { aid });
+  const cleanup = () => { destroyed = true; clearInterval(beatT); clearInterval(timerT); flushSave(); if (guard) guard.destroy(); };
+
+  if (info.mine === 'submitted') { await submittedScreen(); return cleanup; }
+  if (info.status !== 'open' && !info.started) { mount(root, h('div', { class: 'card center' }, h('h2', null, '마감된 수행평가예요'), h('a', { class: 'btn', href: '#/' }, '돌아가기'))); return cleanup; }
+
+  const resuming = info.started;
+  mount(root, h('div', { class: 'card' },
+    h('h1', null, info.title), info.intro ? h('p', null, info.intro) : null,
+    h('div', { class: 'row' }, badge(info.qCount + '문항'), badge(info.points + '점'), info.durationMin ? badge('⏱ ' + info.durationMin + '분') : null, info.leaveDetect ? badge('🔒 이탈 감지', 'warn') : null, info.hasAI ? badge('🤖 AI 활용 구간 있음', 'ai') : null),
+    h('p', { class: 'muted' }, resuming ? '이어서 작성할 수 있어요. 아래 버튼을 눌러 계속하세요.' : '준비가 되면 시작 버튼을 눌러 주세요.'),
+    h('button', { class: 'btn primary', onclick: begin }, resuming ? '이어서 하기 ▶' : '시작하기 🚀')));
+
+  async function begin() {
+    if (!(await preflightCheck({ title: info.title, leaveDetect: info.leaveDetect, hasAI: info.hasAI, limitMin: info.durationMin }))) return;
+    let startPw;
+    for (let t = 0; t < 3; t++) {
+      try { const r = await rpc('attemptStart', { aid, startPw }); setView(r.view); break; }
+      catch (e) { if (e.code === 'PW') { startPw = await promptBox('선생님이 알려 준 시작 비밀번호', { type: 'password', title: '시작 비밀번호' }); if (startPw == null) return; } else { toast(e.message, 'bad'); return; } }
+    }
+    if (!view) return;
+    guard = createGuard({ report: (type, detail, severity, ms) => rpc('eventLog', { aid, type, detail, severity, ms }).catch(() => { }), onFullscreenLost: () => showFsOverlay() });
+    if (resuming && info.leaveDetect) rpc('eventLog', { aid, type: 'hidden', detail: '재접속(새로고침 또는 다시 열기)', severity: 'violation' }).catch(() => { });
+    await applyMode();
+    beatT = setInterval(() => rpc('beat', { aid, away: guard.away, stage: view.nav.cur }).catch(() => { }), 10000);
+    rpc('beat', { aid, away: false, stage: view.nav.cur }).catch(() => { });
+    timerT = setInterval(tick, 500);
+    draw();
+  }
+  async function applyMode() {
+    if (!view.leaveDetect) return;
+    if (view.mode === 'ai') await guard.deactivate(); else await guard.activate({ fullscreen: true });
+  }
+  function showFsOverlay() {
+    if (document.getElementById('fs-ov')) return;
+    const ov = h('div', { class: 'overlay', id: 'fs-ov' }, h('div', { class: 'modal' }, h('h3', null, '⚠ 전체화면이 해제되었어요'), h('p', null, '이 기록은 선생님에게 전달돼요. 다시 전체화면으로 돌아가 계속 풀어 주세요.'), h('button', { class: 'btn primary', onclick: async () => { await guard.refullscreen(); ov.remove(); } }, '전체화면으로 돌아가기')));
+    document.body.append(ov);
+  }
+
+  // ── 저장 ──
+  const doSave = async () => {
+    if (!view || view.status !== 'working' || (!Object.keys(dirty).length && !evDirty)) return;
+    const answers = dirty, evidence = evDirty ? { [evDirty.stage]: evDirty.data } : undefined;
+    dirty = {}; const ev0 = evDirty; evDirty = null;
+    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); }
+    catch (e) { Object.assign(dirty, answers, dirty); if (!evDirty) evDirty = ev0; setSave('⚠ 저장 실패: ' + e.message); if (e.code === 'TIME') toast(e.message, 'bad'); }
+  };
+  const saveSoon = debounce(doSave, 1500);
+  async function flushSave() { saveSoon.cancel(); await doSave(); }
+  function setSave(t) { if (saveStatus) saveStatus.textContent = t; }
+
+  // ── 시간 ──
+  let timerEl = null, autoSubmitted = false;
+  function tick() {
+    if (!view || !view.deadline || !timerEl) return;
+    const left = (view.deadline - (Date.now() + skew())) / 1000;
+    timerEl.textContent = '⏱ ' + fmtDur(left); timerEl.classList.toggle('low', left < 300);
+    if (left <= 0 && !autoSubmitted && view.status === 'working') { autoSubmitted = true; toast('시간이 끝나 자동으로 제출해요.', 'bad'); submit(true); }
+  }
+  let skewMs = 0;
+  const skew = () => skewMs;
+  function setView(v) { view = v; skewMs = v.serverNow - Date.now(); }
+  let drawAt = Date.now();
+
+  // ── 화면 ──
+  function qInput(q) {
+    const cur = view.answers[q.id] != null ? view.answers[q.id] : '';
+    const onIn = v => { view.answers[q.id] = v; dirty[q.id] = v; setSave('입력 중…'); saveSoon(); };
+    if (q.type === 'mcq') return h('div', null, (q.choices || []).map((c, i) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: q.id, checked: String(cur) === String(i), onchange: () => onIn(String(i)) }), c)));
+    const el = q.type === 'short' ? h('input', { class: 'input', value: cur, maxlength: 300, autocomplete: 'off', spellcheck: 'false' }) : h('textarea', { rows: 7, maxlength: 8000, spellcheck: 'false', autocomplete: 'off' }, cur);
+    const cnt = h('span', { class: 'muted small' }, (cur.length || 0) + '자');
+    el.addEventListener('input', () => { cnt.textContent = el.value.length + '자'; onIn(el.value); });
+    return h('div', null, el, q.type === 'long' ? cnt : null);
+  }
+  function evidencePanel(stage) {
+    const ev = (view.evidence[stage.id] = view.evidence[stage.id] || { links: [], prompt: '', note: '', images: [] });
+    const push = () => { evDirty = { stage: stage.id, data: ev }; setSave('입력 중…'); saveSoon(); };
+    const linksBox = h('div'), thumbs = h('div', { class: 'thumbs' });
+    function drawLinks() {
+      mount(linksBox, (ev.links.length ? ev.links : ['']).map((l, i) => h('div', { class: 'row', style: { marginBottom: '6px' } },
+        h('input', { class: 'input grow', value: l, placeholder: 'https://… (공유 링크)', inputmode: 'url', onchange: e => { const arr = ev.links.slice(); arr[i] = e.target.value.trim(); ev.links = arr.filter(Boolean); push(); } }),
+        l ? h('button', { class: 'btn sm', onclick: () => { ev.links = ev.links.filter((_, j) => j !== i); push(); drawLinks(); } }, '삭제') : null)));
+      if (ev.links.length < 5) linksBox.append(h('button', { class: 'btn sm', onclick: () => { ev.links.push(''); drawLinks(); } }, '+ 링크 추가'));
+    }
+    async function drawThumbs() { mount(thumbs, await Promise.all(ev.images.map(async id => { const im = h('img', { alt: '프롬프트 캡처', src: await fileDataUrl(id).catch(() => '') }); return h('div', null, im, h('br'), h('button', { class: 'btn sm', onclick: () => { ev.images = ev.images.filter(x => x !== id); push(); drawThumbs(); } }, '삭제')); }))); }
+    drawLinks(); drawThumbs();
+    const file = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: async () => {
+      for (const f of file.files) { if (ev.images.length >= 6) break; try { const r = await uploadFile(f, { kind: 'evidence', aid }); ev.images.push(r.id); } catch (e) { toast(e.message, 'bad'); } }
+      file.value = ''; push(); drawThumbs();
+    } });
+    return h('div', { class: 'ai-zone' },
+      h('h3', null, '🤖 생성형 AI 활용 기록'), stage.aiHint ? h('p', { class: 'muted' }, stage.aiHint) : null,
+      h('label', { class: 'lbl' }, '① AI 대화 공유 링크 (검색·대화 내용을 볼 수 있는 링크)'), linksBox,
+      h('label', { class: 'lbl' }, '② 내가 쓴 핵심 프롬프트(질문) 내용'), h('textarea', { rows: 4, maxlength: 4000, placeholder: 'AI에게 가장 중요하게 물어본 질문을 그대로 붙여 넣어 주세요.', onInput: e => { ev.prompt = e.target.value; push(); } }, ev.prompt),
+      h('label', { class: 'lbl' }, '③ 핵심 프롬프트 화면 캡처 (그림 그대로 보고서에 들어가요)'), file, thumbs,
+      h('label', { class: 'lbl' }, '④ AI 답변을 어떻게 검토했나요? (선택)'), h('textarea', { rows: 3, maxlength: 2000, onInput: e => { ev.note = e.target.value; push(); } }, ev.note));
+  }
+  function stageBody() {
+    const st = view.stages[view.nav.cur];
+    const isAI = st.mode === 'ai';
+    return h('div', null,
+      h('h2', null, st.title, ' ', isAI ? badge('🤖 AI 활용 가능', 'ai') : badge('🔒 AI 금지')),
+      st.intro ? h('p', { class: 'muted' }, st.intro) : null,
+      isAI ? h('div', { class: 'note ok' }, '지금은 생성형 AI를 사용할 수 있는 구간이에요. 새 탭에서 AI를 사용하고, 아래에 기록을 남겨 주세요. 이 구간을 마치면 이전 문제는 수정할 수 없어요.') : null,
+      (st.questions || []).map((q, i) => h('div', { class: 'q' }, h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), badge(q.points + '점')), qInput(q))),
+      isAI ? evidencePanel(st) : null);
+  }
+  function draw() {
+    if (destroyed) return;
+    drawAt = Date.now();
+    const { stages, nav } = view, last = nav.cur === stages.length - 1;
+    const cur = stages[nav.cur];
+    const canBack = nav.cur - 1 >= nav.floor && cur.mode !== 'ai' && stages[nav.cur - 1] && stages[nav.cur - 1].mode !== 'ai' && !stages[nav.cur - 1].locked;
+    timerEl = view.deadline ? h('span', { class: 'timer' }, '⏱ …') : null;
+    saveStatus = h('span', { class: 'muted small', role: 'status' }, lastSaved ? '저장됨 ✓' : '자동 저장돼요');
+    mount(root,
+      h('div', { class: 'row sp', style: { marginTop: view.leaveDetect && cur.mode !== 'ai' ? '28px' : 0 } }, h('h1', null, view.title), h('div', { class: 'row' }, timerEl, saveStatus)),
+      h('div', { class: 'stage-rail' }, stages.map((s, i) => h('span', { class: 'stage-pill' + (i === nav.cur ? ' cur' : '') + (s.mode === 'ai' ? ' ai' : '') + (s.locked ? ' locked' : '') }, s.locked === 'future' ? '🔒 ' + (i + 1) + '단계' : (s.locked === 'done' ? '✔ ' : '') + (i + 1) + '. ' + s.title))),
+      h('div', { class: 'card' }, stageBody()),
+      h('div', { class: 'row sp', style: { marginTop: '16px' } },
+        h('button', { class: 'btn', disabled: !canBack || busy, onclick: () => go(nav.cur - 1) }, '← 이전'),
+        last ? h('button', { class: 'btn hot', disabled: busy, onclick: () => submit(false) }, '최종 제출 ✅') : h('button', { class: 'btn primary', disabled: busy, onclick: () => go(nav.cur + 1) }, cur.mode === 'ai' ? 'AI 구간 마치고 다음 →' : (stages[nav.cur + 1] && stages[nav.cur + 1].mode === 'ai' ? '🤖 AI 구간으로 →' : '다음 →'))));
+    tick();
+  }
+  async function go(to) {
+    busy = true; await flushSave();
+    const from = view.stages[view.nav.cur], dest = view.stages[to];
+    const body = { aid, to };
+    try {
+      if (to > view.nav.cur) {
+        if (from.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 종료', hint: '마치면 이전 문제는 다시 수정할 수 없어요.' }); if (pw == null) { busy = false; return; } body.pwEnd = pw; }
+        if (dest.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 시작' }); if (pw == null) { busy = false; return; } body.pwStart = pw; }
+      }
+      const r = await rpc('attemptNav', body);
+      setView(r.view); await applyMode();
+    } catch (e) { toast(e.message, 'bad'); }
+    busy = false; draw(); window.scrollTo(0, 0);
+  }
+  async function submit(auto) {
+    if (!auto && !(await confirmBox('최종 제출하면 더 이상 수정할 수 없어요. 제출할까요?', '제출하기', 'hot'))) return;
+    busy = true; draw(); await flushSave();
+    try {
+      let pwEnd;
+      if (view.stages[view.nav.cur].mode === 'ai') { pwEnd = await promptBox('생성형 AI 구간을 마치는 비밀번호', { type: 'password', title: '🔑 AI 구간 종료' }); if (pwEnd == null) { busy = false; draw(); return; } }
+      toast('답안을 PDF로 만드는 중…');
+      const pdf = await buildPdf();
+      const r = await rpc('attemptSubmit', { aid, pdfB64: pdf.b64, pwEnd });
+      pdfBlob = pdf.blob;
+      if (guard) await guard.deactivate();
+      clearInterval(beatT); clearInterval(timerT);
+      confetti(); await submittedScreen(true);
+    } catch (e) { toast(e.message, 'bad'); busy = false; draw(); }
+  }
+  async function buildPdf() {
+    const d = await rpc('attemptPdfData', { aid });
+    const node = h('div', { class: 'report-doc offscreen' }, h('h1', null, d.title), h('p', null, '학번 ' + d.sid + ' · 제출 ' + new Date().toLocaleString('ko-KR')));
+    for (const s of d.stages) {
+      node.append(h('h2', null, s.title + (s.mode === 'ai' ? ' (생성형 AI 활용 구간)' : '')));
+      s.questions.forEach((q, i) => {
+        let ans = d.answers[q.id] || '(무응답)';
+        if (q.type === 'mcq') ans = q.choices && q.choices[Number(ans)] != null ? (Number(ans) + 1) + '번. ' + q.choices[Number(ans)] : '(무응답)';
+        node.append(h('div', { class: 'qa' }, h('b', null, 'Q' + (i + 1) + '. ' + q.prompt + ' (' + q.points + '점)'), h('pre', null, ans)));
+      });
+      const e = d.evidence[s.id];
+      if (e) {
+        node.append(h('div', { class: 'qa' }, h('b', null, '생성형 AI 활용 기록'), h('pre', null, '공유 링크: ' + (e.links.join(', ') || '없음') + '\n핵심 프롬프트: ' + (e.prompt || '없음') + (e.note ? '\n검토 메모: ' + e.note : ''))));
+        for (const id of e.images) { try { node.append(h('img', { src: await fileDataUrl(id), alt: '프롬프트 캡처' })); } catch (er) { } }
+      }
+    }
+    document.body.append(node);
+    await new Promise(r => setTimeout(r, 200));
+    try { return await domToPdf(node); } finally { node.remove(); }
+  }
+  async function submittedScreen(justNow) {
+    mount(root, h('div', { class: 'card center' },
+      h('div', { style: { fontSize: '64px' } }, '🎉'), h('h1', null, '제출 완료!'), h('p', { class: 'muted' }, '답안은 PDF로 저장되었어요. 결과는 선생님이 공개하면 이 화면에서 볼 수 있어요.'),
+      h('div', { class: 'row', style: { justifyContent: 'center' } },
+        h('button', { class: 'btn', onclick: async () => { try { if (pdfBlob) return download('내_답안.pdf', pdfBlob); const d = await rpc('myResult', { aid }); if (!d.pdfId) return toast('PDF가 없어요', 'bad'); const f = await fileBlob(d.pdfId); download('내_답안.pdf', f.blob); } catch (e) { toast(e.message, 'bad'); } } }, '📄 내 답안 PDF 받기'),
+        h('a', { class: 'btn primary', href: '#/' }, '내 수행평가로'))));
+  }
+  return cleanup;
+}
+
+// ───────────────── 결과(보고서 + 채점 + 피드백) ─────────────────
+export async function resultView(root, aid) {
+  const r = await rpc('myResult', { aid });
+  if (!r.released) { mount(root, h('div', { class: 'card center' }, h('h2', null, '아직 결과가 공개되지 않았어요 ⏳'), h('p', { class: 'muted' }, '선생님이 채점을 마치고 공개하면 볼 수 있어요.'), h('a', { class: 'btn', href: '#/' }, '돌아가기'))); return; }
+  const sc = r.score;
+  const evBlocks = await Promise.all(Object.entries(r.evidence).map(async ([title, e]) => h('div', { class: 'card ai-zone' }, h('h3', null, '🤖 ' + title), e.links.length ? h('p', null, '공유 링크: ', e.links.map(l => [safeLink(l), ' '])) : null, e.prompt ? h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, '핵심 프롬프트: ' + e.prompt) : null, h('div', { class: 'thumbs' }, await Promise.all(e.images.map(async id => h('img', { class: 'report-img', alt: '프롬프트 캡처', src: await fileDataUrl(id).catch(() => '') })))))));
+  mount(root,
+    h('a', { href: '#/', class: 'muted' }, '← 내 수행평가'),
+    h('div', { class: 'card', style: { marginTop: '10px' } }, h('div', { class: 'row sp' }, h('div', null, h('h1', null, r.title), h('p', { class: 'muted' }, '제출 ' + fmtDate(r.submittedAt))),
+      h('div', { class: 'center' }, h('div', { class: 'score-big grad' }, sc.final + ' / ' + sc.points), sc.deduct ? h('div', { class: 'bad small' }, '이탈 차감 −' + sc.deduct + '점 반영') : null))),
+    r.feedback ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '💬 피드백'), h('p', { style: { whiteSpace: 'pre-wrap' } }, r.feedback)) : null,
+    h('h2', { style: { marginTop: '22px' } }, '📄 내 보고서와 채점'),
+    r.items.map((q, i) => h('div', { class: 'q' }, h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), h('span', { class: 'row' }, q.changed ? badge('선생님 조정', 'info') : null, badge(q.score + ' / ' + q.points + '점', q.score >= q.points * .8 ? 'ok' : q.score < q.points * .5 ? 'bad' : 'warn'))),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
+    evBlocks,
+    h('div', { class: 'row', style: { marginTop: '14px' } }, r.pdfId ? h('button', { class: 'btn', onclick: async () => { const f = await fileBlob(r.pdfId); download('내_답안.pdf', f.blob); } }, '📄 제출한 답안 PDF') : null));
+}

@@ -1,0 +1,112 @@
+import { h, mount, toast, modal, loadingEl, clsLabel } from './ui.js';
+import { rpc } from './api.js';
+
+const app = document.getElementById('app');
+const S = { user: null, demo: null };
+let cleanup = null;
+export const getUser = () => S.user;
+
+// ── 테마 ──
+try { const t = localStorage.getItem('sh-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* 저장소 사용 불가 */ }
+function toggleTheme() {
+  const cur = document.documentElement.dataset.theme || 'light';
+  const n = cur === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = n;
+  try { localStorage.setItem('sh-theme', n); } catch (e) { }
+}
+
+// ── 로그인 ──
+async function loginView() {
+  let role = 's';
+  let info = { demo: false };
+  try { info = await rpc('demoInfo'); } catch (e) { }
+  const box = h('div');
+  const sid = h('input', { class: 'input', inputmode: 'numeric', autocomplete: 'username', placeholder: '예) 1107', 'aria-label': '학번', maxlength: 4 });
+  const pin = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', placeholder: '선생님께 받은 비밀번호', 'aria-label': '비밀번호' });
+  const msg = h('p', { class: 'bad small', role: 'alert' });
+  async function go(kind, extra) {
+    msg.textContent = '';
+    try {
+      const r = kind === 'demo' ? await rpc('demoLogin', extra) : await rpc('login', role === 't' ? { role: 't', password: pin.value } : { role: 's', sid: sid.value.trim(), pin: pin.value });
+      S.user = await rpc('me'); location.hash = '#/'; render();
+      if (S.user.role === 's' && S.user.mustChange) forcePinChange();
+    } catch (e) { msg.textContent = e.message; }
+  }
+  const form = h('form', { class: 'card', onsubmit: e => { e.preventDefault(); go(); } });
+  function draw() {
+    mount(form,
+      h('div', { class: 'role-switch' }, h('button', { type: 'button', class: role === 's' ? 'on' : '', onclick: () => { role = 's'; draw(); } }, '🎒 학생'), h('button', { type: 'button', class: role === 't' ? 'on' : '', onclick: () => { role = 't'; draw(); } }, '🧑‍🏫 교사')),
+      role === 's' ? [h('label', { class: 'lbl' }, '학번'), sid] : null,
+      h('label', { class: 'lbl' }, role === 't' ? '교사 비밀번호' : '비밀번호'), pin, msg,
+      h('button', { class: 'btn primary', style: { width: '100%', marginTop: '14px' }, type: 'submit' }, '입장하기 ✨'),
+      h('p', { class: 'muted small' }, '🔒 학번과 점수는 암호화되어 저장되고, 학교 이름은 어디에도 기록되지 않아요.'),
+      info.demo ? h('div', { class: 'note' }, h('b', null, '🧪 체험 모드'), ' — 가상 학생 20명으로 둘러볼 수 있어요.',
+        h('div', { class: 'demo-chips' }, h('button', { type: 'button', class: 'chip', onclick: () => go('demo', { role: 't' }) }, '🧑‍🏫 교사로 입장'), (info.sids || []).map(s => h('button', { type: 'button', class: 'chip', onclick: () => go('demo', { role: 's', sid: s }) }, s)))) : null);
+  }
+  draw();
+  mount(app, h('div', { class: 'hero' }, h('div', { class: 'login' },
+    h('div', { class: 'hero-copy' },
+      h('h1', null, h('span', { class: 'grad' }, '한 학기 수행평가'), h('br'), '링크 하나로 끝!'),
+      h('p', { class: 'muted' }, '활동지 만들기부터 이탈 감지, AI 채점, 팀 프로젝트, 세특 정리까지. 선생님도 학생도 한 곳에서.'),
+      h('div', { class: 'floaters' }, h('span', { class: 'floater' }, '🧮 문제 풀이'), h('span', { class: 'floater' }, '🤖 AI 활용 보고서'), h('span', { class: 'floater' }, '🚀 팀 프로젝트'))),
+    form)));
+}
+async function forcePinChange() {
+  const o = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' }), n = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+  const err = h('p', { class: 'bad small' });
+  await modal({
+    title: '🔑 새 비밀번호를 정해요', dismissable: false, body: [h('p', { class: 'muted' }, '처음 로그인했어요. 나만 아는 비밀번호로 바꿔 주세요. (6자 이상, 영문+숫자)'), h('label', { class: 'lbl' }, '지금 비밀번호'), o, h('label', { class: 'lbl' }, '새 비밀번호'), n, err],
+    actions: [{ label: '바꾸기', kind: 'primary', onClick: async () => { try { await rpc('pinChange', { oldPin: o.value, newPin: n.value }); toast('비밀번호를 바꿨어요 👍', 'ok'); } catch (e) { err.textContent = e.message; return false; } } }]
+  });
+}
+
+// ── 라우터 ──
+const ID = /^[\w-]{1,40}$/;
+async function route() {
+  if (cleanup) { try { cleanup(); } catch (e) { } cleanup = null; }
+  if (!S.user) return loginView();
+  const parts = (location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean);
+  const isT = S.user.role === 't';
+  const root = h('main', { class: 'page' + (isT ? ' wide' : '') }, loadingEl());
+  shell(root, parts);
+  window.scrollTo(0, 0);
+  try {
+    let mod, fn, args = [];
+    const id = parts[1] && ID.test(parts[1]) ? parts[1] : null;
+    if (isT) {
+      if (parts[0] === 'roster') { mod = await import('./teacher.js'); fn = mod.rosterView; }
+      else if (parts[0] === 'guide') { mod = await import('./teacher.js'); fn = mod.guideView; }
+      else if (parts[0] === 'final') { mod = await import('./t-final.js'); fn = mod.finalView; }
+      else if (parts[0] === 'a' && id) { mod = await import('./t-assess.js'); fn = mod.assessView; args = [id, parts[2] || 'edit', parts[3]]; }
+      else { mod = await import('./teacher.js'); fn = mod.homeView; }
+    } else {
+      if (parts[0] === 'a' && id) { mod = await import('./student.js'); fn = mod.attemptView; args = [id]; }
+      else if (parts[0] === 'r' && id) { mod = await import('./student.js'); fn = mod.resultView; args = [id]; }
+      else if (parts[0] === 'team' && id) { mod = await import('./team-student.js'); fn = mod.teamView; args = [id, parts[2]]; }
+      else { mod = await import('./student.js'); fn = mod.homeView; }
+    }
+    const c = await fn(root, ...args);
+    if (typeof c === 'function') cleanup = c;
+  } catch (e) { mount(root, h('div', { class: 'card' }, h('h3', null, '😵 문제가 생겼어요'), h('p', null, e.message), h('a', { class: 'btn', href: '#/' }, '처음으로'))); }
+}
+function shell(root, parts) {
+  const isT = S.user.role === 't';
+  const items = isT ? [['', '대시보드'], ['roster', '학생 명단'], ['final', '성적·세특'], ['guide', '사용 안내']] : [['', '내 수행평가']];
+  const nav = h('nav', { class: 'nav', 'aria-label': '메뉴' }, items.map(([k, l]) => h('a', { href: '#/' + k, class: (parts[0] || '') === k || (k === '' && ['a', 'r', 'team'].includes(parts[0])) ? 'on' : '' }, l)));
+  const navM = h('nav', { class: 'nav-m', 'aria-label': '메뉴' }, items.map(([k, l]) => h('a', { href: '#/' + k, class: (parts[0] || '') === k ? 'on' : '' }, l)));
+  const bar = h('header', { class: 'topbar' },
+    h('a', { class: 'brand', href: '#/' }, h('span', { class: 'logo' }, '✓'), '수행평가'), nav, h('span', { class: 'spacer' }), navM,
+    h('span', { class: 'badge info' }, isT ? '🧑‍🏫 교사' : '🎒 ' + S.user.sid + (S.user.clsLabel ? ' · ' + S.user.clsLabel : '')),
+    h('button', { class: 'btn sm ghost', onclick: toggleTheme, 'aria-label': '밝기 바꾸기', title: '밝게/어둡게' }, '🌓'),
+    h('button', { class: 'btn sm', onclick: logout }, '나가기'));
+  mount(app, bar, root);
+}
+async function logout() { try { await rpc('logout'); } catch (e) { } S.user = null; location.hash = ''; render(); }
+function render() { route(); }
+window.addEventListener('hashchange', () => { if (S.user) route(); });
+window.addEventListener('sh-logout', () => { if (S.user) { S.user = null; toast('로그인이 만료되었어요. 다시 입장해 주세요.', 'bad'); render(); } });
+
+(async function boot() {
+  try { S.user = await rpc('me'); } catch (e) { S.user = null; }
+  render();
+  if (S.user && S.user.role === 's' && S.user.mustChange) forcePinChange();
+})();

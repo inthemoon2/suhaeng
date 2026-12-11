@@ -1,0 +1,1 @@
+const {handle}=require('../lib/handler');(async()=>{const r=await handle({method:'POST',headers:{'x-sh':'1','content-type':'application/json',host:'x'},body:JSON.stringify({action:'demoInfo',payload:{}}),ip:'1'});console.log(r.status,r.body.slice(0,200))})()

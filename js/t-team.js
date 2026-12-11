@@ -1,0 +1,283 @@
+import { h, mount, toast, modal, confirmBox, promptBox, badge, loadingEl, download, csv, clsLabel, fmtDate, fmtTime, safeLink } from './ui.js';
+import { rpc } from './api.js';
+import { extractForAI } from './files.js';
+
+const PHASES = [['profile', '① 진로 입력'], ['forming', '② 팀 편성'], ['roles', '③ 역할 선택'], ['running', '④ 프로젝트 진행'], ['closed', '⑤ 종료']];
+const saveTeam = async (aid, team) => { await rpc('assessSave', { assess: { id: aid, team } }); };
+const F = (label, el, hint) => h('div', null, h('label', { class: 'lbl' }, label), el, hint ? h('div', { class: 'muted small' }, hint) : null);
+
+export async function teamTab(tab, data, aid) {
+  const holder = h('div');
+  const draw = async () => {
+    mount(holder, loadingEl());
+    try {
+      const d = await rpc('assessGet', { aid });
+      const fn = { team: tTeams, tasks: tTasks, sessions: tSessions, present: tPresent, peer: tPeer, score: tScore }[tab];
+      mount(holder, await fn(d.assess, aid, draw));
+    } catch (e) { mount(holder, h('div', { class: 'card' }, h('p', { class: 'bad' }, e.message))); }
+  };
+  await draw();
+  return holder;
+}
+
+// ═════════ 팀·역할 ═════════
+async function tTeams(a, aid, redraw) {
+  const ov = await rpc('teamOverview', { aid });
+  const cfg = ov.cfg;
+  const classes = [...new Set(ov.students.map(s => s.cls))].sort();
+  let cls = classes[0] || '';
+  const maxSize = h('input', { class: 'input', type: 'number', min: 2, max: 8, value: cfg.maxSize, style: { width: '90px' } });
+  const teamCount = h('input', { class: 'input', type: 'number', min: 1, max: 15, value: cfg.teamCount, style: { width: '90px' } });
+  const share = h('input', { type: 'checkbox', checked: cfg.allowShareRole });
+  const roles = JSON.parse(JSON.stringify(cfg.roles));
+  const rolesBox = h('div');
+  function drawRoles() {
+    mount(rolesBox, roles.map((r, i) => h('div', { class: 'card', style: { marginBottom: '8px' } },
+      h('div', { class: 'grid g2' }, F('역할 이름', h('input', { class: 'input', value: r.name, onInput: e => r.name = e.target.value })), F('한 줄 설명', h('input', { class: 'input', value: r.desc, onInput: e => r.desc = e.target.value }))),
+      F('역할 안내(학생이 사전에 읽는 내용)', h('textarea', { rows: 3, onInput: e => r.guide = e.target.value }, r.guide)),
+      h('div', { class: 'row sp' }, h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'leader', checked: !!r.leader, onchange: () => roles.forEach((x, j) => x.leader = j === i) }), '조장(점검·수정·제출 권한)'), h('button', { class: 'btn sm danger', onclick: () => { roles.splice(i, 1); drawRoles(); } }, '삭제')))),
+      h('button', { class: 'btn sm', onclick: () => { roles.push({ id: 'r' + Math.random().toString(36).slice(2, 7), name: '새 역할', desc: '', guide: '', leader: false }); drawRoles(); } }, '+ 역할 추가'));
+  }
+  drawRoles();
+  const board = h('div');
+  function drawBoard() {
+    const myTeams = ov.teams.filter(t => t.cls === cls);
+    const un = ov.students.filter(s => s.cls === cls && !s.inTeam);
+    const roleOpts = r => h('option', { value: r.id }, r.name.replace(/\(.*\)/, ''));
+    mount(board,
+      h('div', { class: 'row' }, h('b', null, '반 선택'), h('select', { onchange: e => { cls = e.target.value; drawBoard(); } }, classes.map(c => h('option', { value: c, selected: c === cls }, clsLabel(c)))),
+        h('button', { class: 'btn hot', onclick: autoForm }, '🤖 진로·학과 분석으로 팀 자동 편성'), h('button', { class: 'btn sm', onclick: async () => { await rpc('teamEdit', { aid, op: 'add', cls, area: '새 팀' }); redraw(); } }, '+ 빈 팀')),
+      h('div', { class: 'grid g2', style: { marginTop: '12px' } }, myTeams.map(t => h('div', { class: 'card team-card' },
+        h('div', { class: 'row sp' }, h('input', { class: 'input', style: { fontWeight: 800 }, value: t.area, onchange: async e => { await rpc('teamEdit', { aid, op: 'area', teamId: t.id, area: e.target.value }); toast('영역 이름 저장', 'ok'); } }), badge(t.members.length + '/' + cfg.maxSize + '명', t.members.length > cfg.maxSize ? 'bad' : '')),
+        t.members.map(m => {
+          const prof = ov.students.find(s => s.sid === m).profile;
+          return h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'member' }, m), h('span', { class: 'muted small grow' }, prof ? prof.field + ' / ' + prof.major : '진로 미입력'),
+            h('select', { title: '역할', onchange: async e => { try { await rpc('teamEdit', { aid, op: 'roles', sid: m, roleIds: e.target.value ? [e.target.value] : [] }); toast('역할 지정', 'ok'); } catch (er) { toast(er.message, 'bad'); } } }, h('option', { value: '' }, '역할 없음'), cfg.roles.map(r => h('option', { value: r.id, selected: (t.roles[m] || []).includes(r.id) }, r.name.replace(/\(.*\)/, '')))),
+            h('select', { title: '다른 팀으로 이동', onchange: async e => { if (!e.target.value) return; try { await rpc('teamMove', { aid, sid: m, toTeam: e.target.value === '__none' ? null : e.target.value }); redraw(); } catch (er) { if (/최대 인원/.test(er.message) && await confirmBox(er.message, '강제 이동', 'danger')) { await rpc('teamMove', { aid, sid: m, toTeam: e.target.value, force: true }); redraw(); } else toast(er.message, 'bad'); } } }, h('option', { value: '' }, '이동…'), ov.teams.filter(x => x.cls === cls && x.id !== t.id).map(x => h('option', { value: x.id }, x.area + ' (' + x.members.length + ')')), h('option', { value: '__none' }, '팀 없음')));
+        }),
+        t.members.length === 0 ? h('button', { class: 'btn sm danger', onclick: async () => { await rpc('teamEdit', { aid, op: 'remove', teamId: t.id }); redraw(); } }, '빈 팀 지우기') : null,
+        ['running', 'closed'].includes(ov.phase) ? h('div', { class: 'row small muted' }, '진행률 ' + Math.round(t.progress * 100) + '%', t.submittedAt ? badge('제출 ' + fmtDate(t.submittedAt), 'ok') : badge('작성 중'), t.submittedAt ? h('button', { class: 'btn sm', onclick: async () => { await rpc('teamEdit', { aid, op: 'unlock', teamId: t.id }); toast('제출을 풀었어요', 'ok'); redraw(); } }, '제출 풀기') : null) : null))),
+      un.length ? h('div', { class: 'card', style: { marginTop: '12px' } }, h('b', null, '팀이 없는 학생 (' + un.length + ')'), h('div', null, un.map(s => h('span', { class: 'member' }, s.sid, ' ', h('select', { onchange: async e => { if (e.target.value) { try { await rpc('teamMove', { aid, sid: s.sid, toTeam: e.target.value }); redraw(); } catch (er) { toast(er.message, 'bad'); } } } }, h('option', { value: '' }, '배정…'), myTeams.map(x => h('option', { value: x.id }, x.area))))))) : null,
+      h('details', { style: { marginTop: '12px' } }, h('summary', null, '진로·학과 입력 현황 (' + ov.students.filter(s => s.cls === cls && s.profile).length + '/' + ov.students.filter(s => s.cls === cls).length + ')'), h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '진로 분야', '희망 학과'].map(x => h('th', null, x)))), h('tbody', null, ov.students.filter(s => s.cls === cls).map(s => h('tr', null, h('td', null, s.sid), h('td', null, s.profile ? s.profile.field : '-'), h('td', null, s.profile ? s.profile.major : '-'))))))));
+  }
+  async function autoForm() {
+    if (ov.teams.some(t => t.cls === cls) && !(await confirmBox('이 반의 기존 팀 구성을 지우고 새로 편성할까요? (수동 이동 내용이 사라져요)', '새로 편성', 'danger'))) return;
+    toast('🤖 진로 분야를 분석하는 중…');
+    try { const r = await rpc('teamAutoForm', { aid, cls, maxSize: Number(maxSize.value), teamCount: Number(teamCount.value) }); toast(r.teams.length + '개 팀을 만들었어요' + (r.mock ? ' (모의 분석: 분야 키워드 기준)' : ''), 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
+  }
+  drawBoard();
+  async function setPhase(p, force) {
+    try { const r = await rpc('teamPhase', { aid, phase: p, force }); if (r.needForce) { if (await confirmBox('확인할 내용이 있어요:\n• ' + r.warns.join('\n• ') + '\n\n그래도 시작할까요?', '그대로 진행', 'danger')) return setPhase(p, true); return; } toast('단계를 바꿨어요: ' + PHASES.find(x => x[0] === p)[1], 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
+  }
+  return h('div', null,
+    h('div', { class: 'card' }, h('h3', null, '진행 단계'), h('div', { class: 'row' }, PHASES.map(([k, l]) => h('button', { class: 'btn ' + (ov.phase === k ? 'primary' : ''), onclick: () => ov.phase !== k && setPhase(k) }, l))),
+      h('p', { class: 'muted small' }, '① 학생이 진로 입력 → ② 팀 편성(반 전체가 볼 수 있음) → ③ 역할 안내 읽고 선택 → ④ 시작하면 팀끼리만 볼 수 있고 기획 페이지가 열려요.')),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 규칙 · 역할'),
+      h('div', { class: 'row' }, F('팀 최대 인원', maxSize), F('반별 팀 수(권장 6~7)', teamCount), h('label', { class: 'chk' }, share, '한 역할을 여러 명이 맡아도 됨')),
+      rolesBox, h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: async () => { try { await saveTeam(aid, { maxSize: Number(maxSize.value), teamCount: Number(teamCount.value), allowShareRole: share.checked, roles }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '규칙·역할 저장')),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 편성 (영역 이름 수정 · 팀원 이동 가능)'), board));
+}
+
+// ═════════ 활동 문항 ═════════
+async function tTasks(a, aid, redraw) {
+  const cfg = JSON.parse(JSON.stringify(a.team));
+  let mode = cfg.genMode;
+  const box = h('div');
+  function drawEditor() {
+    mount(box,
+      h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, '기획 페이지 칸 (모든 팀원이 함께 작성)'), cfg.planFields.map((f, i) => h('div', { class: 'row', style: { marginBottom: '6px' } }, h('input', { class: 'input grow', value: f.label, onInput: e => f.label = e.target.value }), h('input', { class: 'input grow', value: f.hint, placeholder: '힌트', onInput: e => f.hint = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { cfg.planFields.splice(i, 1); drawEditor(); } }, '✕'))), h('button', { class: 'btn sm', onclick: () => { cfg.planFields.push({ id: 'pf' + Math.random().toString(36).slice(2, 5), label: '새 칸', hint: '' }); drawEditor(); } }, '+ 칸 추가')),
+      cfg.roles.map(r => {
+        const rt = cfg.roleTasks[r.id] = cfg.roleTasks[r.id] || { tasks: [], quiz: [] };
+        return h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, r.name),
+          h('b', null, '📝 활동지 문항 (이 역할만 작성)'), rt.tasks.map((t, i) => h('div', { class: 'row', style: { margin: '6px 0' } }, h('textarea', { rows: 2, class: 'grow', onInput: e => t.prompt = e.target.value }, t.prompt), h('input', { class: 'input', style: { width: '200px' }, placeholder: '힌트', value: t.hint || '', onInput: e => t.hint = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { rt.tasks.splice(i, 1); drawEditor(); } }, '✕'))),
+          h('button', { class: 'btn sm', onclick: () => { rt.tasks.push({ prompt: '', hint: '' }); drawEditor(); } }, '+ 문항'),
+          h('div', { style: { marginTop: '12px' } }, h('b', null, '🧠 이해도 평가 문항 (AI·다른 창 금지 시간에 응시)')), rt.quiz.map((q, i) => h('div', { class: 'q' }, h('div', { class: 'row' }, h('textarea', { rows: 2, class: 'grow', placeholder: '문제', onInput: e => q.prompt = e.target.value }, q.prompt), h('input', { class: 'input', type: 'number', style: { width: '80px' }, value: q.points, title: '배점', onInput: e => q.points = Number(e.target.value) }), h('button', { class: 'btn sm danger', onclick: () => { rt.quiz.splice(i, 1); drawEditor(); } }, '✕')), h('input', { class: 'input', placeholder: '정답·핵심 요소(AI 채점 기준)', value: q.answerKey || '', onInput: e => q.answerKey = e.target.value }))),
+          h('button', { class: 'btn sm', onclick: () => { rt.quiz.push({ prompt: '', points: 5, answerKey: '', rubric: '' }); drawEditor(); } }, '+ 이해도 문항'));
+      }));
+  }
+  async function gen(kind, text) {
+    toast('✨ AI가 문항을 만드는 중…');
+    try {
+      const r = await rpc('teamGenerate', { aid, mode: kind, text });
+      if (Object.values(cfg.roleTasks).some(x => x.tasks.length) && !(await confirmBox('현재 문항을 AI가 만든 문항으로 바꿀까요?', '바꾸기', 'danger'))) return;
+      cfg.roleTasks = r.roleTasks; drawEditor(); toast(r.mock ? '모의 AI로 만들었어요(Claude 키가 있으면 평가계획서를 반영해요). 확인 후 저장하세요.' : '문항을 만들었어요. 확인 후 저장하세요.', 'ok');
+    } catch (e) { toast(e.message, 'bad'); }
+  }
+  drawEditor();
+  const up = h('input', { type: 'file', accept: '.txt,.md,.csv,.docx,.xlsx', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const x = await extractForAI(f); if (!x.text) throw new Error('PDF 대신 docx·txt·xlsx 파일을 올려 주세요(또는 계획서 내용을 아래에 붙여넣기).'); await gen('upload', x.text); } catch (er) { toast(er.message, 'bad'); } e.target.value = ''; } });
+  return h('div', null,
+    h('div', { class: 'card' }, h('h3', null, '역할별 활동 문항 만들기'),
+      h('p', { class: 'muted' }, '두 가지 방법 중 선택하세요. 어느 쪽이든 아래에서 자유롭게 고칠 수 있어요.'),
+      h('div', { class: 'grid g2' },
+        h('div', { class: 'card' }, h('b', null, '① 평가계획서로 AI가 자동 생성'), h('p', { class: 'muted small' }, a.plan ? '⚙ 기본설정의 "평가 계획 내용"(' + a.plan.length + '자)을 바탕으로 해요.' : '⚠ 먼저 ⚙ 기본설정 탭에서 평가계획서를 올려 주세요.'), h('button', { class: 'btn hot', onclick: () => gen('ai') }, '✨ 계획서로 문항 만들기')),
+        h('div', { class: 'card' }, h('b', null, '② 문항 파일을 올려 그에 맞게 구성'), h('p', { class: 'muted small' }, '교사가 만든 문제 파일(docx·txt·xlsx)을 읽어 역할별로 나눠요.'), up))),
+    h('div', { style: { marginTop: '14px' } }, box),
+    h('div', { style: { position: 'sticky', bottom: '12px', marginTop: '12px' } }, h('button', { class: 'btn primary', onclick: async () => { try { await saveTeam(aid, { planFields: cfg.planFields, roleTasks: cfg.roleTasks, genMode: mode }); toast('저장했어요. 이해도 평가 문항도 함께 반영됐어요.', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 문항 저장')));
+}
+
+// ═════════ 차시 · 과정평가 · 점수 구성 ═════════
+async function tSessions(a, aid, redraw) {
+  const ov = await rpc('teamOverview', { aid });
+  const { logs, base } = await rpc('plogGet', { aid });
+  const cfg = JSON.parse(JSON.stringify(a.team));
+  const nW = h('input', { class: 'input', type: 'number', min: 0, max: 10, value: cfg.sessions.filter(s => s.kind === 'worksheet').length, style: { width: '70px' } });
+  const nP = h('input', { class: 'input', type: 'number', min: 0, max: 10, value: cfg.sessions.filter(s => s.kind === 'presentation').length, style: { width: '70px' } });
+  const nQ = h('input', { class: 'input', type: 'number', min: 0, max: 3, value: cfg.sessions.filter(s => s.kind === 'quiz').length, style: { width: '70px' } });
+  const sessBox = h('div');
+  const drawSess = () => mount(sessBox, cfg.sessions.map((s, i) => h('div', { class: 'row', style: { margin: '4px 0' } }, badge((i + 1) + '차시'), h('select', { onchange: e => s.kind = e.target.value }, [['worksheet', '활동지 작성'], ['presentation', '발표'], ['quiz', '이해도 평가']].map(([v, l]) => h('option', { value: v, selected: s.kind === v }, l))), h('input', { class: 'input grow', value: s.title, onInput: e => s.title = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { cfg.sessions.splice(i, 1); drawSess(); } }, '✕'))));
+  drawSess();
+  const sc = cfg.scoring;
+  const scIn = k => h('input', { class: 'input', type: 'number', min: 0, value: sc[k], style: { width: '90px' }, onInput: e => { sc[k] = Number(e.target.value); sumEl.textContent = (sc.report + sc.quiz + sc.peer + sc.process) + '점'; } });
+  const sumEl = h('b', null, (sc.report + sc.quiz + sc.peer + sc.process) + '점');
+  const teams = ov.teams.filter(t => t.members.length);
+  const tbl = h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '팀'), h('th', null, '학번'), a.team.sessions.map(s => h('th', null, s.n + '. ' + s.title)), h('th', null, '평균'))),
+    h('tbody', null, teams.flatMap(t => t.members.map(m => {
+      const lg = logs[m] || {};
+      const avg = a.team.sessions.length ? a.team.sessions.reduce((x, s) => x + (lg[s.n] ? lg[s.n].score : base.base), 0) / a.team.sessions.length : base.base;
+      return h('tr', null, h('td', null, t.area), h('td', null, m), a.team.sessions.map(s => {
+        const r = lg[s.n] || {};
+        const sel = h('select', { style: { width: '60px' } }, [1, 2, 3, 4, 5].map(v => h('option', { value: v, selected: (r.score != null ? r.score : base.base) === v }, v + (v === 5 ? '★' : ''))));
+        const note = h('input', { class: 'input', style: { minWidth: '150px' }, placeholder: r.score === 5 ? '5점 근거(필수)' : '관찰 기록', value: r.note || '' });
+        const save = async () => { try { await rpc('plogSet', { aid, n: s.n, sid: m, score: Number(sel.value), note: note.value }); toast(m + ' ' + s.n + '차시 저장', 'ok', 1200); } catch (e) { toast(e.message, 'bad'); } };
+        sel.onchange = save; note.onchange = save;
+        return h('td', null, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, sel, note));
+      }), h('td', { class: 'num' }, avg.toFixed(2)));
+    })))));
+  const rv = h('div', null, teams.map(t => { const items = Object.entries(t.review || {}).filter(([, r]) => r.note || r.ok); return items.length ? h('div', { class: 'small' }, h('b', null, t.area + ': '), items.map(([pg, r]) => (r.session ? r.session + '차시 ' : '') + pg + (r.ok ? ' ✔' : '') + (r.note ? ' — ' + r.note : '')).join(' / ')) : null; }));
+  return h('div', null,
+    h('div', { class: 'card' }, h('h3', null, '🗓 전체 차시 구성'),
+      h('div', { class: 'row' }, '활동지 작성', nW, '차시 · 발표', nP, '차시 · 이해도 평가', nQ, '차시', h('button', { class: 'btn sm', onclick: () => { const mk = (k, n, t) => Array.from({ length: Number(n.value) || 0 }, (_, i) => ({ kind: k, title: t + ' ' + (i + 1) + '차시' })); cfg.sessions = [...mk('worksheet', nW, '활동지'), ...mk('presentation', nP, '발표'), ...mk('quiz', nQ, '이해도 평가')].map((s, i) => Object.assign(s, { n: i + 1 })); drawSess(); } }, '이 구성으로 만들기')),
+      sessBox, h('button', { class: 'btn', onclick: () => { cfg.sessions.push({ n: cfg.sessions.length + 1, kind: 'worksheet', title: '새 차시' }); drawSess(); } }, '+ 차시')),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🏆 점수 구성 (만점 ' + a.settings.points + '점)'),
+      h('div', { class: 'row' }, F('팀 보고서', scIn('report')), F('이해도 평가', scIn('quiz')), F('동료평가', scIn('peer')), F('과정 평가', scIn('process')), h('div', null, h('div', { class: 'lbl' }, '합계'), sumEl)),
+      h('p', { class: 'muted small' }, '합계가 만점과 다르면 학기 성적 총괄에서 환산돼요. 과정 평가 점수 = 평균 참여도(1~5) ÷ 5 × 과정평가 배점'),
+      h('button', { class: 'btn primary', onclick: async () => { try { await saveTeam(aid, { sessions: cfg.sessions, scoring: cfg.scoring }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '차시·점수 구성 저장')),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🗂 과정 중심 평가 기록 (차시별)'),
+      h('p', { class: 'muted' }, '참여도 기본 점수는 ', h('b', null, '4점'), '이에요. 5점(★)은 특별히 우수한 학생을 위해 비워 둔 점수라 근거 메모가 필요해요. 여기에 기록한 내용이 학생의 마지막 과정 평가 정리와 세특 재료에 ', h('b', null, '그대로'), ' 모여요(새로 지어내지 않아요).'),
+      h('div', { class: 'note' }, h('b', null, '조장 점검 기록 (참고)'), rv), tbl));
+}
+
+// ═════════ 발표 · 녹음 ═════════
+async function tPresent(a, aid, redraw) {
+  const d = await rpc('presGet', { aid });
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const cards = d.teams.map(t => {
+    const fb = h('textarea', { rows: 2, placeholder: '이 팀 발표에 대한 교사 피드백(글)', maxlength: 600 });
+    const tr = h('textarea', { rows: 4, placeholder: '녹음하면 인식된 글이 여기에 쌓여요. 잘못 인식된 부분은 직접 고쳐도 돼요.', maxlength: 20000 });
+    let rec = null, running = false, base = '';
+    const status = h('span', { class: 'muted small' }, SR ? '준비됨' : '이 브라우저는 음성 인식을 지원하지 않아요(크롬/엣지 권장). 글을 직접 붙여 넣어도 요약돼요.');
+    const btn = h('button', { class: 'btn', disabled: !SR, onclick: () => {
+      if (running) { rec.stop(); return; }
+      rec = new SR(); rec.lang = 'ko-KR'; rec.continuous = true; rec.interimResults = true; base = tr.value ? tr.value + '\n' : '';
+      rec.onresult = ev => { let fin = '', tmp = ''; for (let i = 0; i < ev.results.length; i++) (ev.results[i].isFinal ? (fin += ev.results[i][0].transcript + ' ') : (tmp += ev.results[i][0].transcript)); tr.value = base + fin + tmp; };
+      rec.onend = () => { running = false; btn.textContent = '🎙 녹음(음성 인식) 시작'; status.textContent = '멈춤'; };
+      rec.onerror = e => { status.textContent = '오류: ' + e.error + (e.error === 'not-allowed' ? ' (마이크 권한을 허용해 주세요)' : ''); };
+      rec.start(); running = true; btn.textContent = '⏹ 멈추기'; status.replaceChildren(h('span', { class: 'rec-dot' }), ' 듣는 중…');
+    } }, '🎙 녹음(음성 인식) 시작');
+    return h('div', { class: 'card', style: { marginBottom: '12px' } },
+      h('div', { class: 'row sp' }, h('h3', null, t.area + ' 팀 (' + t.id + ')'), h('span', { class: 'muted small' }, t.members.join(', '))),
+      h('div', null, t.fb.length ? t.fb.map(f => h('div', { class: 'small' }, badge(f.by === 'T' ? '교사' : '학생 ' + (f.who || ''), f.by === 'T' ? 'info' : ''), ' ', f.text)) : h('div', { class: 'muted small' }, '아직 피드백이 없어요')),
+      h('div', { class: 'row', style: { marginTop: '8px' } }, h('span', { class: 'grow' }, fb), h('button', { class: 'btn sm primary', onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: fb.value, public: false }); toast('저장', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '피드백 저장')),
+      h('div', { class: 'ai-zone', style: { marginTop: '10px' } }, h('div', { class: 'row' }, btn, status), tr, h('button', { class: 'btn sm hot', style: { marginTop: '6px' }, onclick: async () => { try { toast('요약하는 중…'); const r = await rpc('presRecord', { aid, teamId: t.id, transcript: tr.value }); toast('요약을 저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '글로 정리·요약해서 저장')),
+      t.rec.length ? h('div', { style: { marginTop: '8px' } }, t.rec.slice().reverse().map(r => h('details', null, h('summary', null, '🎧 ' + fmtDate(r.t) + ' 요약'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, r.summary), h('details', null, h('summary', { class: 'muted small' }, '전사 원문'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' }, class: 'small' }, r.transcript))))) : null);
+  });
+  return h('div', null,
+    h('div', { class: 'card' }, h('h3', null, '🎤 발표 피드백 · 녹음 요약'), h('p', { class: 'muted' }, '조별로 피드백 칸이 따로 있어요. 녹음 버튼을 누르면 말하는 내용이 글자로 바뀌고, 저장하면 Claude가 잘한 점·보완할 점·후속 과제로 요약해요. 오디오 파일은 저장하지 않고 글과 요약만 암호화 저장해요.'),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: d.released, onchange: async e => { try { await saveTeam(aid, { presReleased: e.target.checked }); toast(e.target.checked ? '각 팀이 받은 피드백을 볼 수 있어요' : '비공개로 바꿨어요', 'ok'); } catch (er) { toast(er.message, 'bad'); } } }), '팀에게 받은 피드백 공개(교사 피드백과 공개한 학생 피드백)')),
+    h('div', { style: { marginTop: '12px' } }, cards.length ? cards : h('p', { class: 'muted' }, '아직 팀이 없어요.')));
+}
+
+// ═════════ 동료평가 ═════════
+async function tPeer(a, aid, redraw) {
+  const cfg = JSON.parse(JSON.stringify(a.team.peer));
+  const items = cfg.items;
+  const wBox = h('div');
+  const wrap = h('div');
+  const sumEl = h('b');
+  function bandErr() {
+    const b = cfg.bands.slice().sort((x, y) => y.min - x.min);
+    if (b.length < 2) return '급간은 2개 이상 필요해요.';
+    if (b[b.length - 1].min !== 0) return '가장 낮은 급간의 기준은 0%여야 해요.';
+    for (let i = 0; i < b.length; i++) { if (b[i].score > cfg.maxScore || b[i].score < 0) return '급간 점수는 0~' + cfg.maxScore + '이어야 해요.'; if (i && (b[i].min === b[i - 1].min || b[i].score >= b[i - 1].score)) return '높은 급간일수록 점수가 커야 하고 기준이 겹치면 안 돼요.'; }
+    return '';
+  }
+  function drawCfg() {
+    const err = bandErr();
+    mount(wBox,
+      h('div', { class: 'grid g3' }, cfg.targets.map(t => h('div', { class: 'card' }, h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: t.on, onchange: e => { t.on = e.target.checked; drawCfg(); } }), h('b', null, t.label)), F('비중(%)', h('input', { class: 'input', type: 'number', min: 0, max: 100, value: t.weight, onInput: e => { t.weight = Number(e.target.value); sumEl.textContent = cfg.targets.filter(x => x.on).reduce((s, x) => s + x.weight, 0) + '%'; } }))))),
+      h('div', { class: 'row small' }, '켜진 평가의 비중 합계: ', sumEl, h('span', { class: 'muted' }, ' (합이 100이 아니어도 비율로 계산해요. 빠진 평가가 있으면 남은 비중으로 자동 재계산)')),
+      h('h4', { style: { marginTop: '14px' } }, '급간 → 환산 점수 (평가계획서의 급간과 똑같이 맞추세요. 여기에 없는 점수는 절대 계산되지 않아요)'),
+      h('div', { class: 'row' }, F('환산 만점', h('input', { class: 'input', type: 'number', value: cfg.maxScore, style: { width: '90px' }, onInput: e => { cfg.maxScore = Number(e.target.value); drawCfg(); } }))),
+      h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '종합 점수(%) 이상'), h('th', null, '→ 환산 점수'), h('th', null, ''))), h('tbody', null, cfg.bands.map((b, i) => h('tr', null, h('td', null, h('input', { class: 'input', type: 'number', value: b.min, style: { width: '90px' }, onchange: e => { b.min = Number(e.target.value); drawCfg(); } })), h('td', null, h('input', { class: 'input', type: 'number', value: b.score, style: { width: '90px' }, onchange: e => { b.score = Number(e.target.value); drawCfg(); } })), h('td', null, h('button', { class: 'btn sm danger', onclick: () => { cfg.bands.splice(i, 1); drawCfg(); } }, '✕'))))))),
+      h('button', { class: 'btn sm', onclick: () => { cfg.bands.push({ min: 50, score: 0 }); drawCfg(); } }, '+ 급간'), err ? h('div', { class: 'note bad' }, '⚠ ' + err) : h('div', { class: 'note ok' }, '✔ 가능한 환산 점수: ' + cfg.bands.map(b => b.score).sort((x, y) => y - x).join(' / ') + '점 (이 외의 점수는 나오지 않아요)'));
+    sumEl.textContent = cfg.targets.filter(x => x.on).reduce((s, x) => s + x.weight, 0) + '%';
+    drawItems();
+  }
+  function drawItems() {
+    mount(wrap, cfg.targets.filter(t => t.on).map(t => {
+      const arr = items[t.id] = items[t.id] || [];
+      return h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, t.label + ' 문항'),
+        arr.map((q, i) => h('div', { class: 'q' }, h('div', { class: 'row' }, h('textarea', { rows: 2, class: 'grow', onInput: e => q.prompt = e.target.value }, q.prompt), h('button', { class: 'btn sm danger', onclick: () => { arr.splice(i, 1); drawItems(); } }, '✕')),
+          h('div', { class: 'small muted' }, '점수 단계 (점수·설명)'), q.levels.map((l, j) => h('div', { class: 'row', style: { margin: '3px 0' } }, h('input', { class: 'input', type: 'number', style: { width: '80px' }, value: l.score, onchange: e => l.score = Number(e.target.value) }), h('input', { class: 'input grow', value: l.desc, onInput: e => l.desc = e.target.value }), h('button', { class: 'btn sm', onclick: () => { q.levels.splice(j, 1); drawItems(); } }, '✕'))),
+          h('button', { class: 'btn sm', onclick: () => { q.levels.push({ score: 0, desc: '' }); drawItems(); } }, '+ 단계'))),
+        h('button', { class: 'btn sm', onclick: () => { arr.push({ prompt: '', levels: [{ score: 4, desc: '매우 우수' }, { score: 3, desc: '우수' }, { score: 2, desc: '보통' }, { score: 1, desc: '노력 필요' }] }); drawItems(); } }, '+ 문항'));
+    }));
+  }
+  drawCfg();
+  const up = h('input', { type: 'file', accept: '.txt,.md,.csv,.docx,.xlsx', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const x = await extractForAI(f); await gen('upload', x.text); } catch (er) { toast(er.message, 'bad'); } e.target.value = ''; } });
+  async function gen(mode, text) {
+    toast('✨ 평가 문항을 만드는 중…');
+    try { const r = await rpc('teamGenPeer', { aid, mode, text }); for (const k of Object.keys(r.items)) items[k] = r.items[k]; drawItems(); toast(r.mock ? '모의 AI로 만들었어요. 확인·수정 후 저장하세요.' : '문항을 만들었어요. 확인·수정 후 저장하세요.', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+  }
+  // 교사 평가 입력 + 집계
+  const ov = await rpc('teamOverview', { aid });
+  const teacherItems = (a.team.peer.items.teacher || []);
+  const aggBox = h('div');
+  const tAns = {};
+  const trows = ov.teams.filter(t => t.members.length).flatMap(t => t.members.map(m => ({ t, m })));
+  const teacherCard = a.team.peer.targets.some(t => t.id === 'teacher' && t.on) && teacherItems.length ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🧑‍🏫 교사 평가 입력'), h('p', { class: 'muted small' }, '팀 단위로 한 번에 채운 뒤 필요한 학생만 바꿀 수 있어요.'),
+    h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '팀'), h('th', null, '학번'), teacherItems.map(q => h('th', null, q.prompt.slice(0, 14))), h('th', null, ''))), h('tbody', null, trows.map(({ t, m }) => {
+      const sels = teacherItems.map(q => h('select', null, h('option', { value: '' }, '-'), q.levels.map(l => h('option', { value: l.score }, l.score + ' ' + l.desc))));
+      return h('tr', null, h('td', null, t.area), h('td', null, m), sels.map(s => h('td', null, s)), h('td', null, h('button', { class: 'btn sm', onclick: async () => { try { await rpc('peerTeacherSave', { aid, sids: [m], answers: Object.fromEntries(teacherItems.map((q, i) => [q.id, Number(sels[i].value)]).filter(([, v]) => v || v === 0)) }); toast(m + ' 저장', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장'), ' ', h('button', { class: 'btn sm ghost', title: '같은 팀 모두에게 적용', onclick: async () => { try { const ans = Object.fromEntries(teacherItems.map((q, i) => [q.id, Number(sels[i].value)])); await rpc('peerTeacherSave', { aid, sids: t.members, answers: ans }); toast(t.area + ' 팀 전체 저장', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '팀 전체')));
+    }))))) : null;
+  async function aggregate() {
+    try {
+      const { agg } = await rpc('peerAggregate', { aid });
+      const mx = Math.max(1, ...Object.values(agg.dist));
+      mount(aggBox, h('div', { class: 'card ai-zone' }, h('div', { class: 'row sp' }, h('h3', null, '📊 동료평가 집계'), h('button', { class: 'btn sm', onclick: () => download('동료평가집계.csv', csv([['학번', '팀', '조원평가%', '반친구평가%', '교사평가%', '종합%', '환산점수', '비고'], ...agg.rows.map(r => [r.sid, r.area, r.parts.mate == null ? '' : r.parts.mate.toFixed(1), r.parts.class == null ? '' : r.parts.class.toFixed(1), r.parts.teacher == null ? '' : r.parts.teacher.toFixed(1), r.pct == null ? '' : r.pct, r.score == null ? '' : r.score, r.missing.join('·')])])) }, 'CSV')),
+        h('div', { class: 'band-dist' }, Object.entries(agg.dist).sort((x, y) => y[0] - x[0]).map(([s, n]) => h('div', null, h('i', { style: { height: Math.round(n / mx * 70) + 'px' } }), s + '점', h('br'), n + '명'))),
+        h('p', { class: 'ok small' }, '✔ 모든 환산 점수는 설정한 급간 점수(' + agg.bands.map(b => b.score).join('/') + ')에 속해요. 응답 ' + agg.responded + '건.'),
+        h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '팀', '조원(받은 수)', '반 친구(받은 수)', '교사', '종합%', '환산 점수', '비고'].map(x => h('th', null, x)))), h('tbody', null, agg.rows.map(r => h('tr', null, h('td', null, r.sid), h('td', null, r.area), h('td', { class: 'num' }, r.parts.mate == null ? '-' : r.parts.mate.toFixed(1) + '% (' + r.counts.mate + ')'), h('td', { class: 'num' }, r.parts.class == null ? '-' : r.parts.class.toFixed(1) + '% (' + r.counts.class + ')'), h('td', { class: 'num' }, r.parts.teacher == null ? '-' : r.parts.teacher.toFixed(1) + '%'), h('td', { class: 'num' }, r.pct == null ? '-' : r.pct + '%'), h('td', { class: 'num' }, r.score == null ? '-' : h('b', null, r.score)), h('td', null, r.missing.length ? badge('없는 평가: ' + r.missing.map(m => ({ mate: '조원', class: '반친구', teacher: '교사' }[m])).join('·'), 'warn') : ''))))))));
+    } catch (e) { toast(e.message, 'bad'); }
+  }
+  return h('div', null,
+    h('div', { class: 'card' }, h('h3', null, '⭐ 평가 대상 · 비중 · 급간'), wBox),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '평가 문항'),
+      h('div', { class: 'grid g2' }, h('div', { class: 'card' }, h('b', null, '① 평가계획으로 AI가 자동 생성'), h('div', null, h('button', { class: 'btn hot', style: { marginTop: '6px' }, onclick: () => gen('ai') }, '✨ 문항 만들기')), h('p', { class: 'muted small' }, '평가계획(⚙ 기본설정의 계획 내용)의 평가 기준 급간을 반영해요.')),
+        h('div', { class: 'card' }, h('b', null, '② 내가 만든 평가 문항 파일 올리기'), h('div', { style: { marginTop: '6px' } }, up), h('p', { class: 'muted small' }, 'docx·txt·xlsx의 문항을 읽어 점수 단계로 구성해요.'))), wrap,
+      h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: async () => { const e = bandErr(); if (e) return toast(e, 'bad'); try { await saveTeam(aid, { peer: cfg }); toast('저장했어요', 'ok'); redraw(); } catch (er) { toast(er.message, 'bad'); } } }, '💾 평가 설정 저장')),
+    teacherCard, h('div', { style: { margin: '14px 0' } }, h('button', { class: 'btn hot', onclick: aggregate }, '📊 자동 집계하기')), aggBox);
+}
+
+// ═════════ 점수 · 결과 ═════════
+async function tScore(a, aid, redraw) {
+  const [ov, sc] = await Promise.all([rpc('teamOverview', { aid }), rpc('teamScores', { aid })]);
+  const rub = a.team.reportRubric;
+  const rubMax = rub.reduce((x, r) => x + Math.max(...r.levels.map(l => l.score)), 0);
+  const cards = ov.teams.filter(t => t.members.length).map(t => {
+    const g = t.grade || { scores: {}, feedback: '' };
+    const sels = rub.map(r => h('select', null, h('option', { value: '' }, '-'), r.levels.map(l => h('option', { value: l.score, selected: g.scores[r.id] === l.score }, l.score + ' · ' + l.desc))));
+    const fb = h('textarea', { rows: 2, placeholder: '팀 피드백(학생에게 공개)' }, g.feedback || '');
+    return h('div', { class: 'card', style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('b', null, t.area + ' (' + t.id + ')'), t.submittedAt ? badge('제출 ' + fmtDate(t.submittedAt), 'ok') : badge('미제출', 'warn')),
+      h('div', { class: 'grid g3' }, rub.map((r, i) => F(r.name + ' (최대 ' + Math.max(...r.levels.map(l => l.score)) + ')', sels[i]))), fb,
+      h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn sm primary', onclick: async () => { try { const scores = Object.fromEntries(rub.map((r, i) => [r.id, sels[i].value]).filter(([, v]) => v !== '')); await rpc('teamGradeSet', { aid, teamId: t.id, scores, feedback: fb.value }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '저장'), h('span', { class: 'muted small' }, '점수는 평가 기준의 단계 값만 고를 수 있어요. 루브릭 만점 ' + rubMax + '점 → ' + a.team.scoring.report + '점으로 환산')));
+  });
+  const parts = ['report', 'adj', 'quiz', 'peer', 'process'], pl = { report: '보고서', adj: '개인조정', quiz: '이해도', peer: '동료평가', process: '과정평가' };
+  const tbl = h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '학번'), h('th', null, '팀'), parts.map(p => h('th', { class: 'num' }, pl[p])), h('th', { class: 'num' }, '합계'), h('th', null, ''))),
+    h('tbody', null, sc.result.rows.map(r => h('tr', null, h('td', null, r.sid), h('td', null, r.area), parts.map(p => h('td', { class: 'num' }, r.parts[p] == null ? '-' : r.parts[p])), h('td', { class: 'num' }, h('b', null, r.total)), h('td', null, r.complete ? '' : badge('일부 미입력', 'warn'), ' ', h('button', { class: 'btn sm', onclick: async () => { const v = await promptBox('개인 조정 점수(−20~+20, 0이면 없음)', { value: r.parts.adj || '0', title: r.sid + ' 개인 조정' }); if (v == null) return; const reason = Number(v) !== 0 ? await promptBox('조정 사유(필수, 기록으로 남아요)') : ''; if (Number(v) !== 0 && !reason) return; try { await rpc('teamAdjust', { aid, sid: r.sid, delta: Number(v), reason }); toast('저장', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '조정')))))));
+  return h('div', null,
+    h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h3', null, '📘 팀 보고서 채점'), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { const r = await rpc('gradeRelease', { aid, release: !a.released }); toast(r.released ? '결과를 공개했어요 🎉' : '비공개로 바꿨어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, a.released ? '결과 비공개로' : '📢 결과 공개'), h('button', { class: 'btn', onclick: () => download('팀프로젝트_점수.csv', csv([['학번', '팀', ...parts.map(p => pl[p]), '합계'], ...sc.result.rows.map(r => [r.sid, r.area, ...parts.map(p => r.parts[p] == null ? '' : r.parts[p]), r.total])])) }, 'CSV'))),
+      h('p', { class: 'muted small' }, '보고서 점수는 팀 단위로 채점하고, 개인 차이는 이해도·동료평가·과정평가와 개인 조정(사유 기록)으로 반영해요.')),
+    h('div', { style: { marginTop: '10px' } }, cards.length ? cards : h('p', { class: 'muted' }, '팀이 없어요.')),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🏆 학생별 점수 (만점 ' + a.settings.points + ')'), tbl));
+}

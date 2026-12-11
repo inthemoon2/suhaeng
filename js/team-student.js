@@ -1,0 +1,275 @@
+import { h, mount, toast, modal, confirmBox, loadingEl, badge, ring, confetti, fmtDate, debounce, download } from './ui.js';
+import { rpc, uploadFile, fileDataUrl, fileBlob } from './api.js';
+import { domToPdf } from './files.js';
+import { getUser } from './main.js';
+
+export async function teamView(root, aid, pageId) {
+  let st = await rpc('tmPoll', { aid });
+  const me = getUser().sid;
+  let timer = null, sig = '', refs = {}, presT = null, focusKey = null, destroyed = false;
+  const roleName = id => (st.cfg.roles.find(r => r.id === id) || {}).name || id;
+  const myRoles = () => (st.myTeam && st.myTeam.roles[me]) || [];
+
+  const header = () => h('div', { class: 'row sp' },
+    h('div', null, h('h1', null, st.title), st.intro ? h('p', { class: 'muted' }, st.intro) : null),
+    st.myTeam ? h('div', { class: 'row' }, ring(st.myTeam.progress, null, 70), h('div', null, h('b', null, st.myTeam.area), h('div', { class: 'muted small' }, '팀 ' + st.myTeam.id))) : null);
+
+  const phaseSig = () => JSON.stringify([st.phase, st.myTeam && st.myTeam.status, st.myTeam && st.myTeam.members, st.myTeam && st.myTeam.roles, st.myTeam && st.myTeam.ack, st.classTeams, st.profile, !!st.cfg.roles.length]);
+  async function render() {
+    sig = phaseSig(); refs = {};
+    if (st.phase === 'profile') return mount(root, header(), profileForm());
+    if (!st.myTeam) return mount(root, header(), h('div', { class: 'card center' }, h('h2', null, '팀 편성을 기다리고 있어요 ⏳'), h('p', { class: 'muted' }, '선생님이 팀을 만들면 여기에 나타나요. (이 화면은 자동으로 바뀌어요)'), classOverview()));
+    if (st.phase === 'forming') return mount(root, header(), h('div', { class: 'note ok' }, '🎯 우리 팀이 정해졌어요! 곧 역할을 고르는 시간이 열려요.'), classOverview());
+    if (st.phase === 'roles') return mount(root, header(), rolesStep(), classOverview());
+    return mount(root, header(), await workspace());
+  }
+
+  // ── 1. 진로 입력 ──
+  function profileForm() {
+    const f = h('input', { class: 'input', value: st.profile ? st.profile.field : '', placeholder: '예) 의료·보건, 컴퓨터·AI, 환경·에너지', maxlength: 60 });
+    const m = h('input', { class: 'input', value: st.profile ? st.profile.major : '', placeholder: '예) 간호학과, 인공지능학과', maxlength: 60 });
+    return h('div', { class: 'card' }, h('h2', null, '🧭 나의 진로를 알려 주세요'), h('p', { class: 'muted' }, '비슷한 진로의 친구들과 한 팀이 되도록 AI가 도와줘요. 나중에 바뀌어도 괜찮아요!'),
+      h('label', { class: 'lbl' }, '진로 분야'), f, h('label', { class: 'lbl' }, '희망 학과'), m,
+      h('button', { class: 'btn primary', style: { marginTop: '14px' }, onclick: async () => { try { await rpc('tmProfileSave', { aid, field: f.value, major: m.value }); toast('저장했어요 ✨', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, st.profile ? '수정하기' : '저장하기'),
+      st.profile ? h('p', { class: 'ok small' }, '✔ 입력 완료! 선생님이 팀을 편성하면 알려 드릴게요.') : null);
+  }
+
+  // ── 2. 반 전체 팀 보기 ──
+  function classOverview() {
+    if (!st.classTeams || !st.classTeams.length) return h('div');
+    return h('div', null, h('h2', { style: { marginTop: '22px' } }, '👥 우리 반 팀 구성'), h('div', { class: 'grid g3' }, st.classTeams.map(t => h('div', { class: 'card team-card' + (st.myTeam && st.myTeam.id === t.id ? ' hover' : '') },
+      h('h3', null, t.area, st.myTeam && st.myTeam.id === t.id ? ' ' : '', st.myTeam && st.myTeam.id === t.id ? badge('우리 팀', 'info') : null),
+      t.members.map(m => h('span', { class: 'member' + (m === me ? ' me' : '') }, m, (t.roles[m] || []).length ? ' · ' + (t.roles[m] || []).map(roleName).join('·').replace(/\(.*\)/, '') : ''))))));
+  }
+
+  // ── 3. 역할 안내 → 선택 ──
+  function rolesStep() {
+    const t = st.myTeam, acked = !!t.ack[me];
+    const taken = {}; t.members.forEach(m => (t.roles[m] || []).forEach(r => { if (m !== me) taken[r] = m; }));
+    let sel = new Set(myRoles());
+    const box = h('div');
+    function drawPick() {
+      mount(box, h('div', { class: 'grid g3' }, st.cfg.roles.map(r => {
+        const tk = taken[r.id] && !st.cfg.allowShareRole;
+        return h('div', { class: 'role-card' + (sel.has(r.id) ? ' sel' : '') + (tk ? ' taken' : ''), tabindex: tk ? -1 : 0, role: 'checkbox', 'aria-checked': sel.has(r.id), onclick: () => { if (tk) return; sel.has(r.id) ? sel.delete(r.id) : (sel.clear(), sel.add(r.id)); drawPick(); } },
+          h('b', null, r.name), h('div', { class: 'muted small' }, r.desc), tk ? h('div', { class: 'small bad' }, taken[r.id] + ' 학생이 선택') : (sel.has(r.id) ? h('div', { class: 'ok small' }, '✔ 내가 선택') : null));
+      })),
+        h('button', { class: 'btn primary', style: { marginTop: '12px' }, disabled: !acked, onclick: async () => { try { await rpc('tmPickRole', { aid, roleIds: [...sel] }); toast('역할을 저장했어요 ✅', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, '이 역할로 정했어요'));
+    }
+    drawPick();
+    return h('div', { class: 'card', style: { marginTop: '14px' } }, h('h2', null, '🎭 역할 안내를 읽고 내 역할을 골라요'),
+      h('div', { class: 'grid g2' }, st.cfg.roles.map(r => h('div', { class: 'card' }, h('h3', null, r.name, r.leader ? ' ' : '', r.leader ? badge('조장', 'warn') : null), h('p', { class: 'muted' }, r.desc), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: 0 } }, r.guide)))),
+      acked ? h('p', { class: 'ok' }, '✔ 안내를 읽었다고 확인했어요.') : h('label', { class: 'chk' }, h('input', { type: 'checkbox', onchange: async e => { if (e.target.checked) { try { await rpc('tmAck', { aid }); st = await rpc('tmPoll', { aid }); render(); } catch (er) { toast(er.message, 'bad'); e.target.checked = false; } } } }), '모든 역할의 안내를 읽었어요. (확인해야 역할을 고를 수 있어요)'),
+      box);
+  }
+
+  // ── 4. 팀 작업 공간 ──
+  async function workspace() {
+    const t = st.myTeam;
+    const tabs = [['plan', '📝 기획'], ...t.pages.filter(p => !p.open).map(p => [p.id, (myRoles().includes(p.roleId) ? '✏️ ' : '') + p.title.replace(' 활동지', '')])];
+    if (t.iAmLeader) tabs.push(['review', '🧐 조장 점검']);
+    tabs.push(['report', '📘 보고서·제출']);
+    if (t.status === 'submitted') tabs.push(['peer', '⭐ 동료평가'], ['pres', '🎤 발표 피드백']);
+    tabs.push(['quiz', '🧠 이해도 평가'], ['result', '🏁 결과']);
+    const cur = tabs.some(x => x[0] === pageId) ? pageId : 'plan';
+    const body = h('div', { class: 'card' }, loadingEl());
+    const out = h('div', null,
+      h('div', { class: 'row', style: { marginBottom: '8px' } }, h('span', { class: 'muted small' }, '팀원:'), t.members.map(m => h('span', { class: 'member' + (m === me ? ' me' : '') }, m + ' · ' + ((t.roles[m] || []).map(roleName).join('·') || '역할 없음')))),
+      st.cfg.sessions.length ? h('div', { class: 'row small muted' }, '차시:', st.cfg.sessions.map(s => badge(s.n + '. ' + s.title))) : null,
+      h('div', { class: 'page-tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', { class: 'page-tab' + (id === cur ? ' on' : ''), role: 'tab', onclick: () => { location.hash = '#/team/' + aid + '/' + id; } }, label))),
+      t.status === 'submitted' ? h('div', { class: 'note ok' }, '✔ 팀 보고서를 제출했어요. 이제 내용은 수정할 수 없어요.') : null,
+      body);
+    (async () => {
+      try {
+        if (cur === 'review') mount(body, reviewTab());
+        else if (cur === 'report') mount(body, await reportTab());
+        else if (cur === 'peer') mount(body, await peerTab());
+        else if (cur === 'pres') mount(body, await presTab());
+        else if (cur === 'quiz') mount(body, await quizTab());
+        else if (cur === 'result') mount(body, await resultTab());
+        else mount(body, pageTab(t.pages.find(p => p.id === cur)));
+      } catch (e) { mount(body, h('p', { class: 'bad' }, e.message)); }
+    })();
+    return out;
+  }
+
+  function canEditPage(p) {
+    const t = st.myTeam;
+    if (t.status === 'submitted' || st.phase !== 'running') return { ok: false, why: t.status === 'submitted' ? '제출 후에는 수정할 수 없어요.' : '지금은 수정할 수 없어요.' };
+    if (p.open || myRoles().includes(p.roleId)) return { ok: true };
+    if (t.iAmLeader) return { ok: true, byLeader: true };
+    return { ok: false, why: '🔒 ' + roleName(p.roleId) + ' 담당만 작성할 수 있어요.' };
+  }
+  function pageTab(p) {
+    const t = st.myTeam, perm = canEditPage(p);
+    const owner = p.roleId ? t.members.filter(m => (t.roles[m] || []).includes(p.roleId)) : [];
+    const wrap = h('div', null,
+      h('h2', null, p.title), p.open ? h('p', { class: 'muted' }, '팀원 모두가 함께 쓰는 페이지예요. 누가 쓰고 있는지 실시간으로 보여요.') : h('p', { class: 'muted' }, '담당: ' + (owner.join(', ') || '아직 없음')),
+      perm.byLeader ? h('div', { class: 'note warn' }, '🧐 조장 점검 모드: 팀원의 오류를 고칠 수 있어요. 수정한 사람 표시가 남아요.') : null,
+      !perm.ok ? h('div', { class: 'note' }, perm.why) : null);
+    p.fields.forEach(f => {
+      const key = p.id + '.' + f.id, cur = t.fields[key] || { v: '', ver: 0 };
+      const ta = h('textarea', { rows: 5, maxlength: 8000, disabled: !perm.ok, spellcheck: 'false', placeholder: f.hint || '' }, cur.v);
+      const who = h('div', { class: 'who' });
+      const meta = { ta, who, ver: cur.ver, dirty: false, key, p, f };
+      refs[key] = meta;
+      const save = debounce(async () => {
+        const v = ta.value;
+        try {
+          const r = await rpc('tmFieldSave', { aid, page: p.id, field: f.id, value: v, baseVer: meta.ver });
+          if (r.conflict) {
+            const choice = await modal({ title: '⚠ 같은 칸을 동시에 고쳤어요', body: [h('p', null, '다른 팀원이 먼저 저장했어요. 어떻게 할까요?'), h('b', null, (r.current.by || '') + ' 님의 내용'), h('pre', { style: { whiteSpace: 'pre-wrap' } }, r.current.v), h('b', null, '내 내용'), h('pre', { style: { whiteSpace: 'pre-wrap' } }, v)], actions: [{ label: '상대 내용 쓰기', value: 'theirs' }, { label: '둘 다 합치기', value: 'both' }, { label: '내 내용으로', kind: 'primary', value: 'mine' }], dismissable: false, wide: true });
+            if (choice === 'theirs') { ta.value = r.current.v; meta.ver = r.current.ver; }
+            else { ta.value = choice === 'both' ? r.current.v + '\n' + v : v; meta.ver = r.current.ver; save(); }
+          } else { meta.ver = r.ver; meta.dirty = false; who.textContent = '✔ 저장됨'; }
+        } catch (e) { who.textContent = '⚠ ' + e.message; }
+      }, 1200);
+      ta.addEventListener('input', () => { meta.dirty = true; who.textContent = '✎ 입력 중…'; save(); sendPresence(p.id, f.id); });
+      ta.addEventListener('focus', () => { focusKey = key; sendPresence(p.id, f.id); clearInterval(presT); presT = setInterval(() => sendPresence(p.id, f.id), 6000); });
+      ta.addEventListener('blur', () => { if (focusKey === key) focusKey = null; clearInterval(presT); save.flush(); });
+      wrap.append(h('div', { class: 'field' + (perm.ok ? '' : ' locked') }, h('label', { class: 'lbl' }, f.label), ta, who));
+    });
+    if (!p.open) wrap.append(filesBox(p, perm));
+    paintPresence();
+    return wrap;
+  }
+  const sendPresence = (page, field) => rpc('tmPresence', { aid, page, field }).catch(() => { });
+  function paintPresence() {
+    const pres = (st.myTeam && st.myTeam.presence) || [];
+    for (const [key, m] of Object.entries(refs)) {
+      const other = pres.find(x => x.sid !== me && x.page === m.p.id && x.field === m.f.id);
+      const cur = st.myTeam.fields[key];
+      if (other) m.who.innerHTML = '', m.who.append(h('span', { class: 'typing' }, '✎ ' + other.sid + ' 님이 작성 중…'));
+      else if (!m.dirty && cur && cur.by) m.who.textContent = '마지막 수정: ' + cur.by + (cur.byLeader ? ' (조장 수정)' : '');
+    }
+  }
+  function patchFromPoll() {
+    for (const m of Object.values(refs)) {
+      const cur = st.myTeam.fields[m.key];
+      if (cur && cur.ver > m.ver && document.activeElement !== m.ta && !m.dirty) { m.ta.value = cur.v; m.ver = cur.ver; }
+    }
+    paintPresence();
+  }
+  function filesBox(p, perm) {
+    const files = (st.myTeam.pageFiles || {})[p.id] || [];
+    const list = h('div', { class: 'thumbs' });
+    (async () => { for (const f of files) { if (/^image\//.test(f.mime)) { list.append(h('div', null, h('img', { alt: f.name, src: await fileDataUrl(f.id).catch(() => '') }), h('div', { class: 'small muted' }, f.by), perm.ok ? h('button', { class: 'btn sm', onclick: async () => { await rpc('tmDetach', { aid, page: p.id, fileId: f.id }).catch(e => toast(e.message, 'bad')); st = await rpc('tmPoll', { aid }); render(); } }, '삭제') : null)); } else list.append(h('div', null, h('button', { class: 'btn sm', onclick: async () => { const b = await fileBlob(f.id); download(f.name, b.blob); } }, '📎 ' + f.name))); } })();
+    const inp = h('input', { type: 'file', accept: 'image/*,application/pdf', disabled: !perm.ok, onchange: async () => {
+      const f = inp.files[0]; if (!f) return;
+      try { const r = await uploadFile(f, { kind: 'teamfile', aid, team: st.myTeam.id }); await rpc('tmAttach', { aid, page: p.id, fileId: r.id }); toast('파일을 붙였어요 📎', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); }
+    } });
+    return h('div', { class: 'field' }, h('label', { class: 'lbl' }, '결과 파일·그림 (이미지는 보고서에 그림 그대로 들어가요)'), inp, list);
+  }
+
+  // ── 조장 점검 ──
+  function reviewTab() {
+    const t = st.myTeam;
+    return h('div', null, h('h2', null, '🧐 조장 점검'), h('p', { class: 'muted' }, '팀원의 활동지와 결과 파일에 오류가 없는지 확인하고, 고칠 부분은 해당 페이지에서 직접 고칠 수 있어요. 차시마다 점검 결과를 남겨 주세요.'),
+      t.pages.map(p => {
+        const filled = p.fields.filter(f => ((t.fields[p.id + '.' + f.id] || {}).v || '').trim()).length;
+        const rv = t.review[p.id] || {};
+        const note = h('input', { class: 'input', placeholder: '점검 메모(오류, 보완 요청 등)', value: rv.note || '' });
+        const sess = h('select', null, h('option', { value: 0 }, '차시 선택'), st.cfg.sessions.map(s => h('option', { value: s.n, selected: rv.session === s.n }, s.n + '. ' + s.title)));
+        const ok = h('input', { type: 'checkbox', checked: !!rv.ok });
+        return h('div', { class: 'card', style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('b', null, p.title), h('span', { class: 'row' }, badge(filled + '/' + p.fields.length + ' 작성'), badge(((t.pageFiles || {})[p.id] || []).length + '개 파일'), rv.ok ? badge('점검 완료', 'ok') : badge('미점검'), h('a', { class: 'btn sm', href: '#/team/' + aid + '/' + p.id }, '열어서 고치기'))),
+          h('div', { class: 'row', style: { marginTop: '8px' } }, h('label', { class: 'chk' }, ok, '오류 없음/수정 완료'), sess, h('span', { class: 'grow' }, note), h('button', { class: 'btn sm primary', onclick: async () => { try { await rpc('tmReview', { aid, page: p.id, ok: ok.checked, note: note.value, session: Number(sess.value) }); toast('점검 기록을 남겼어요', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, '기록')));
+      }));
+  }
+
+  // ── 보고서 / 제출 ──
+  async function compose(forPdf) {
+    const t = st.myTeam;
+    const node = h('div', { class: forPdf ? 'report-doc' : 'report-doc-view' }, h('h1', null, st.title + ' — ' + t.area + ' 팀 보고서'), h('p', null, '팀 ' + t.id + ' · 팀원 ' + t.members.map(m => m + '(' + ((t.roles[m] || []).map(roleName).join('·') || '-') + ')').join(', ')));
+    for (const p of t.pages) {
+      node.append(h('h2', null, p.title));
+      for (const f of p.fields) node.append(h('div', { class: 'qa' }, h('b', null, f.label), h('pre', null, (t.fields[p.id + '.' + f.id] || {}).v || '(작성 안 함)')));
+      for (const f of (t.pageFiles || {})[p.id] || []) if (/^image\//.test(f.mime)) { try { node.append(h('img', { class: 'report-img', src: await fileDataUrl(f.id), alt: f.name })); } catch (e) { } } else node.append(h('p', null, '첨부 파일: ' + f.name));
+    }
+    return node;
+  }
+  async function reportTab() {
+    const t = st.myTeam;
+    const preview = h('div', { class: 'card', style: { background: '#fff', color: '#111', overflow: 'auto' } }, await compose(false));
+    const prog = t.progress;
+    return h('div', null, h('h2', null, '📘 팀 보고서'), h('p', { class: 'muted' }, '각 역할이 쓴 내용이 그대로 모여 보고서가 돼요. (새로 지어내지 않아요)'),
+      h('div', { class: 'row' }, badge('작성률 ' + Math.round(prog * 100) + '%'),
+        t.status === 'submitted' ? [badge('제출 완료 ' + fmtDate(t.submittedAt), 'ok'), t.pdfId ? h('button', { class: 'btn sm', onclick: async () => { const f = await fileBlob(t.pdfId); download('팀보고서.pdf', f.blob); } }, '📄 PDF') : null]
+          : (t.iAmLeader ? h('button', { class: 'btn hot', onclick: submitReport }, '보고서 제출 (조장) 🚀') : badge('제출은 조장만 할 수 있어요', 'warn'))),
+      preview);
+    async function submitReport() {
+      if (!(await confirmBox('제출하면 팀 전체가 더 이상 수정할 수 없어요. 팀원 점검은 끝났나요?', '제출하기', 'hot'))) return;
+      try {
+        toast('보고서를 PDF로 만드는 중…');
+        const node = await compose(true); node.classList.add('offscreen'); document.body.append(node);
+        await new Promise(r => setTimeout(r, 200));
+        let pdf; try { pdf = await domToPdf(node); } finally { node.remove(); }
+        let r = await rpc('tmSubmit', { aid, pdfB64: pdf.b64 });
+        if (r.needForce) { if (!(await confirmBox('비어 있는 칸이 있어요:\n' + r.missing.slice(0, 8).join('\n') + '\n그래도 제출할까요?', '그래도 제출', 'danger'))) return; r = await rpc('tmSubmit', { aid, pdfB64: pdf.b64, force: true }); }
+        confetti(); toast('제출 완료! 🎉', 'ok'); st = await rpc('tmPoll', { aid }); render();
+      } catch (e) { toast(e.message, 'bad'); }
+    }
+  }
+
+  // ── 동료평가 ──
+  async function peerTab() {
+    const d = await rpc('peerGet', { aid });
+    const ans = { mate: JSON.parse(JSON.stringify((d.saved && d.saved.mate) || {})), class: JSON.parse(JSON.stringify((d.saved && d.saved.class) || {})) };
+    const comment = Object.assign({}, (d.saved && d.saved.comment) || {});
+    const section = (title, id, items, store) => h('div', { class: 'card', style: { marginBottom: '12px' } }, h('h3', null, title), items.map(q => {
+      return h('div', { class: 'field' }, h('b', null, q.prompt), h('div', { class: 'row', style: { marginTop: '6px' } }, q.levels.map(l => h('label', { class: 'choice' }, h('input', { type: 'radio', name: id + q.id, checked: (store[q.id]) === l.score, onchange: () => { store[q.id] = l.score; } }), l.score + '점 · ' + l.desc))));
+    }));
+    const body = h('div', null, h('h2', null, '⭐ 동료평가'), h('p', { class: 'muted' }, '솔직하고 공정하게 평가해 주세요. 점수는 평가 기준에 있는 값만 선택할 수 있어요. (평가는 비공개로 집계돼요)'), d.saved ? h('div', { class: 'note ok' }, '이미 제출했어요. 수정해서 다시 제출할 수 있어요.') : null);
+    d.mates.forEach(m => { ans.mate[m] = ans.mate[m] || {}; body.append(section('👤 조원 ' + m + ' (' + ((st.myTeam.roles[m] || []).map(roleName).join('·') || '팀원') + ')', 'm' + m, d.items.mate, ans.mate[m])); });
+    d.teams.forEach(t => { ans.class[t.id] = ans.class[t.id] || {}; body.append(section('🎤 ' + t.area + ' 팀 발표', 'c' + t.id, d.items.class, ans.class[t.id])); });
+    if (!d.mates.length && !d.teams.length) body.append(h('p', { class: 'muted' }, '학생이 평가할 항목이 없어요.'));
+    body.append(h('label', { class: 'lbl' }, '하고 싶은 말 (선택, 선생님만 봐요)'), h('textarea', { rows: 3, maxlength: 400, onInput: e => { comment.all = e.target.value; } }, comment.all || ''),
+      h('button', { class: 'btn primary', style: { marginTop: '12px' }, onclick: async () => { try { await rpc('peerSubmit', { aid, mate: ans.mate, class: ans.class, comment }); confetti(); toast('평가를 제출했어요 👏', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '평가 제출'));
+    return body;
+  }
+
+  // ── 발표 피드백 ──
+  async function presTab() {
+    const d = await rpc('presMine', { aid });
+    const box = h('div', null, h('h2', null, '🎤 발표 피드백'), h('p', { class: 'muted' }, '다른 팀의 발표를 보며 잘한 점과 보완할 점을 남겨 주세요.'));
+    d.teams.forEach(t => {
+      const ta = h('textarea', { rows: 3, maxlength: 600, placeholder: '잘한 점 / 보완할 점' }, t.text);
+      box.append(h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, t.area + ' 팀'), ta, h('button', { class: 'btn sm primary', style: { marginTop: '8px' }, onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: ta.value, public: false }); toast('저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장')));
+    });
+    if (st.myTeam.feedback && st.myTeam.feedback.length) box.append(h('div', { class: 'card ai-zone' }, h('h3', null, '💌 우리 팀이 받은 피드백'), st.myTeam.feedback.map(f => h('p', null, badge(f.by), ' ', f.text))));
+    return box;
+  }
+
+  // ── 이해도 평가(하위 수행평가로 이동) ──
+  async function quizTab() {
+    const { items } = await rpc('myDashboard');
+    const q = items.find(x => x.parent === aid);
+    return h('div', null, h('h2', null, '🧠 내 역할 이해도 평가'), h('p', { class: 'muted' }, '내 역할에 대해 얼마나 이해했는지 확인하는 평가예요. 이 시간에는 생성형 AI와 다른 창을 쓸 수 없고, 이탈은 기록돼요.'),
+      !q ? h('div', { class: 'note' }, '아직 열리지 않았어요. 선생님이 시작을 알리면 여기서 시작해요.') :
+        h('div', { class: 'card' }, h('h3', null, q.title), h('div', { class: 'row' }, badge(q.mine === 'submitted' ? '제출 완료' : q.mine === 'working' ? '작성 중' : '시작 전', q.mine === 'submitted' ? 'ok' : ''), q.released && q.score != null ? badge('내 점수 ' + q.score + '/' + q.points, 'ok') : null),
+          h('a', { class: 'btn primary', style: { marginTop: '10px' }, href: q.mine === 'submitted' && q.released ? '#/r/' + q.id : '#/a/' + q.id }, q.mine === 'submitted' ? (q.released ? '결과 보기' : '제출 완료') : (q.mine === 'working' ? '이어서 하기' : '시작하기 🚀'))));
+  }
+
+  // ── 결과 ──
+  async function resultTab() {
+    const r = await rpc('tmResult', { aid });
+    if (!r.released) return h('div', { class: 'center' }, h('h2', null, '아직 결과가 공개되지 않았어요 ⏳'), h('p', { class: 'muted' }, '선생님이 평가를 마치면 여기에 나타나요.'));
+    const row = r.row, labels = { report: '팀 보고서', adj: '개인 조정', quiz: '이해도 평가', peer: '동료평가', process: '과정 평가' };
+    return h('div', null, h('h2', null, '🏁 내 결과'),
+      h('div', { class: 'center' }, h('div', { class: 'score-big grad' }, (row ? row.total : '-') + ' 점')),
+      row ? h('div', { class: 'grid g3' }, Object.entries(row.parts).filter(([k, v]) => v != null && !(k === 'adj' && v === 0)).map(([k, v]) => h('div', { class: 'card center' }, h('div', { class: 'muted small' }, labels[k]), h('div', { class: 'score-big' }, v)))) : null,
+      r.feedback ? h('div', { class: 'card', style: { marginTop: '12px' } }, h('h3', null, '💬 팀 피드백'), h('p', { style: { whiteSpace: 'pre-wrap' } }, r.feedback)) : null,
+      h('h3', { style: { marginTop: '18px' } }, '🗂 나의 차시별 과정 기록'), h('p', { class: 'muted small' }, '선생님이 차시마다 남긴 기록을 그대로 모았어요. 기본 점수는 4점이에요.'),
+      h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['차시', '활동', '참여도', '선생님 기록'].map(x => h('th', null, x)))), h('tbody', null, r.process.map(l => h('tr', null, h('td', null, l.n), h('td', null, l.title), h('td', null, l.score), h('td', { class: 'wrap' }, l.note || '-')))))));
+  }
+
+  // ── 폴링 ──
+  await render();
+  timer = setInterval(async () => {
+    if (destroyed || document.hidden) return;
+    try {
+      const n = await rpc('tmPoll', { aid }); st = n;
+      if (phaseSig() !== sig) { if (!focusKey) render(); } else if (st.myTeam && st.phase === 'running') patchFromPoll();
+    } catch (e) { /* 일시 오류 무시 */ }
+  }, 4000);
+  return () => { destroyed = true; clearInterval(timer); clearInterval(presT); };
+}
