@@ -419,6 +419,21 @@ test('팀 프로젝트: 평가계획서로 점수 구성·동료평가 급간 �
   await call('assessSave', { assess: { id: aid, team: { scoring: cur.team.scoring, reportRubric: cur.team.reportRubric, peer: cur.team.peer }, plan: cur.plan } }, t.cookie);
 });
 
+test('팀 프로젝트: 파일로만 올린 평가계획서도 AI 기능이 읽는다', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const cur = (await call('assessGet', { aid }, t.cookie)).body.assess;
+  const planText = '팀 보고서 40점, 역할 이해도 평가 20점, 동료평가 20점, 과정 평가 20점. 85% 이상 20점, 70% 이상 16점, 55% 이상 12점, 55% 미만 8점';
+  await call('assessSave', { assess: { id: aid, plan: '', planFiles: [{ id: 'fileplan1', name: '계획안.docx', text: planText }] } }, t.cookie);
+  const g = await call('teamGenScoring', { aid }, t.cookie);
+  assert.strictEqual(g.status, 200, JSON.stringify(g.body)); assert.strictEqual(g.body.proposal.scoring.report, 40);
+  const g2 = await call('teamGenerate', { aid }, t.cookie); assert.strictEqual(g2.status, 200, JSON.stringify(g2.body));
+  // 글로 읽을 수 없는 PDF만 있고 키가 없으면 이유를 정확히 알려 준다
+  await call('assessSave', { assess: { id: aid, plan: '', planFiles: [{ id: 'filepdf01', name: '계획안.pdf' }] } }, t.cookie);
+  const g3 = await call('teamGenScoring', { aid }, t.cookie); assert.ok(g3.status >= 400 && /PDF/.test(g3.body.error), g3.body.error);
+  await call('assessSave', { assess: { id: aid, plan: cur.plan || '', planFiles: cur.planFiles || [] } }, t.cookie);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }
