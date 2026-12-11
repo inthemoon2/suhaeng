@@ -244,8 +244,9 @@ async function tSessions(a, aid, redraw) {
   const sessBox = h('div');
   const drawSess = () => mount(sessBox, cfg.sessions.map((s, i) => h('div', { class: 'row', style: { margin: '4px 0' } }, badge((i + 1) + '차시'), h('select', { onchange: e => s.kind = e.target.value }, [['worksheet', '활동지 작성'], ['presentation', '발표'], ['quiz', '이해도 평가']].map(([v, l]) => h('option', { value: v, selected: s.kind === v }, l))), h('input', { class: 'input grow', value: s.title, onInput: e => s.title = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { cfg.sessions.splice(i, 1); drawSess(); } }, '✕'))));
   drawSess();
+  let rubRedraw = () => {};
   const sc = cfg.scoring;
-  const scIn = k => h('input', { class: 'input', type: 'number', min: 0, value: sc[k], style: { width: '90px' }, onInput: e => { sc[k] = Number(e.target.value); sumEl.textContent = (sc.report + sc.quiz + sc.peer + sc.process) + '점'; } });
+  const scIn = k => h('input', { class: 'input', type: 'number', min: 0, value: sc[k], style: { width: '90px' }, onInput: e => { sc[k] = Number(e.target.value); sumEl.textContent = (sc.report + sc.quiz + sc.peer + sc.process) + '점'; rubRedraw(); } });
   const sumEl = h('b', null, (sc.report + sc.quiz + sc.peer + sc.process) + '점');
   const teams = ov.teams.filter(t => t.members.length);
   const tbl = h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '팀'), h('th', null, '학번'), a.team.sessions.map(s => h('th', null, s.n + '. ' + s.title)), h('th', null, '평균'))),
@@ -267,12 +268,69 @@ async function tSessions(a, aid, redraw) {
       h('div', { class: 'row' }, '활동지 작성', nW, '차시 · 발표', nP, '차시 · 이해도 평가', nQ, '차시', h('button', { class: 'btn sm', onclick: () => { const mk = (k, n, t) => Array.from({ length: Number(n.value) || 0 }, (_, i) => ({ kind: k, title: t + ' ' + (i + 1) + '차시' })); cfg.sessions = [...mk('worksheet', nW, '활동지'), ...mk('presentation', nP, '발표'), ...mk('quiz', nQ, '이해도 평가')].map((s, i) => Object.assign(s, { n: i + 1 })); drawSess(); } }, '이 구성으로 만들기')),
       sessBox, h('button', { class: 'btn', onclick: () => { cfg.sessions.push({ n: cfg.sessions.length + 1, kind: 'worksheet', title: '새 차시' }); drawSess(); } }, '+ 차시')),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🏆 점수 구성 (만점 ' + a.settings.points + '점)'),
+      h('div', { class: 'row' }, h('button', { class: 'btn hot', onclick: () => genScoring(a, aid, redraw) }, '✨ 평가계획서로 점수 구성·평가 기준 만들기'), h('span', { class: 'muted small' }, '⚙ 기본설정의 평가계획서에서 배점·보고서 기준·동료평가 비율·급간을 읽어 와요. 계획서에 없는 값은 지어내지 않아요.')),
       h('div', { class: 'row' }, F('팀 보고서', scIn('report')), F('이해도 평가', scIn('quiz')), F('동료평가', scIn('peer')), F('과정 평가', scIn('process')), h('div', null, h('div', { class: 'lbl' }, '합계'), sumEl)),
       h('p', { class: 'muted small' }, '합계가 만점과 다르면 학기 성적 총괄에서 환산돼요. 과정 평가 점수 = 평균 참여도(1~5) ÷ 5 × 과정평가 배점'),
       h('button', { class: 'btn primary', onclick: async () => { try { await saveTeam(aid, { sessions: cfg.sessions, scoring: cfg.scoring }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '차시·점수 구성 저장')),
+    rubricCard(cfg, aid, redraw, fn => { rubRedraw = fn; }),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🗂 과정 중심 평가 기록 (차시별)'),
       h('p', { class: 'muted' }, '참여도 기본 점수는 ', h('b', null, '4점'), '이에요. 5점(★)은 특별히 우수한 학생을 위해 비워 둔 점수라 근거 메모가 필요해요. 여기에 기록한 내용이 학생의 마지막 과정 평가 정리와 세특 재료에 ', h('b', null, '그대로'), ' 모여요(새로 지어내지 않아요).'),
       h('div', { class: 'note' }, h('b', null, '조장 점검 기록 (참고)'), rv), tbl));
+}
+
+// ═════════ 평가계획서 → 점수 구성·평가 기준 ═════════
+async function genScoring(a, aid, redraw) {
+  let r;
+  try { toast('✨ 평가계획서를 읽는 중…'); r = await rpc('teamGenScoring', { aid }); } catch (e) { return toast(e.message, 'bad'); }
+  const P = r.proposal, f = P.found;
+  const tag = ok => badge(ok ? '계획서에서 찾음' : '기본값 유지', ok ? 'ok' : 'warn');
+  const PL = { report: '팀 보고서', quiz: '역할 이해도 평가', peer: '동료평가', process: '과정 평가' };
+  const WL = { mate: '조원 평가', class: '조별 발표 후 동료 평가', teacher: '교사 평가' };
+  const mx = q => Math.max(0, ...q.levels.map(l => l.score));
+  const rubMax = P.reportRubric.reduce((x, q) => x + mx(q), 0);
+  const body = [
+    r.mock ? h('div', { class: 'note' }, '모의 AI(키 없음)라 계획서 글에서 규칙으로 읽을 수 있는 숫자만 가져왔어요. 못 찾은 값은 기존 값을 그대로 둬요.') : null,
+    P.warnings.map(w => h('div', { class: 'note bad' }, '⚠ ' + w)),
+    h('h4', null, '① 점수 구성'),
+    h('div', { class: 'tbl-wrap' }, h('table', null, h('tbody', null, Object.keys(PL).map(k => h('tr', null, h('td', null, PL[k]), h('td', { class: 'num' }, h('b', null, P.scoring[k] + '점')), h('td', null, tag(f.points[k]))))))),
+    h('h4', null, '② 보고서 평가 기준 (만점 합 ' + rubMax + '점)'), h('div', { class: 'row' }, tag(f.rubric)),
+    h('div', { class: 'tbl-wrap' }, h('table', null, h('tbody', null, P.reportRubric.map(q => h('tr', null, h('td', null, q.name), h('td', null, q.levels.map(l => l.score + '점 ' + l.desc).join(' / '))))))),
+    h('h4', null, '③ 동료평가 반영 비율'),
+    h('div', { class: 'tbl-wrap' }, h('table', null, h('tbody', null, Object.keys(WL).map(k => h('tr', null, h('td', null, WL[k]), h('td', { class: 'num' }, h('b', null, P.peer.weights[k] + '%')), h('td', null, tag(f.weights[k]))))))),
+    h('h4', null, '④ 동료평가 환산 급간 (만점 ' + P.peer.maxScore + '점)'), h('div', { class: 'row' }, tag(f.bands)),
+    P.peer.bands ? h('div', { class: 'small' }, P.peer.bands.map(b => '종합 ' + b.min + '% 이상 → ' + b.score + '점').join(' · ')) : h('div', { class: 'small muted' }, '급간은 바꾸지 않아요. 동료평가 탭에서 직접 입력해 주세요.')
+  ];
+  const pick = await modal({ title: '🏆 평가계획서로 만든 점수 구성', wide: true, dismissable: false, body, actions: [{ label: '취소', value: null }, { label: '이 구성으로 적용', kind: 'primary', value: 'ok' }] });
+  if (pick !== 'ok') return;
+  const peer = JSON.parse(JSON.stringify(a.team.peer));
+  peer.targets.forEach(t => { if (P.peer.weights[t.id] != null) t.weight = P.peer.weights[t.id]; });
+  if (P.peer.bands) { peer.bands = P.peer.bands; peer.maxScore = P.peer.maxScore; }
+  try { await saveTeam(aid, { scoring: P.scoring, reportRubric: P.reportRubric, peer }); toast('점수 구성과 평가 기준을 적용했어요. 내용을 확인·수정하세요.', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
+}
+function rubricCard(cfg, aid, redraw, reg) {
+  const box = h('div');
+  const mx = q => Math.max(0, ...q.levels.map(l => l.score));
+  const draw = () => {
+    const total = cfg.reportRubric.reduce((x, q) => x + mx(q), 0), ok = total === cfg.scoring.report;
+    mount(box,
+      h('div', { class: ok ? 'note ok' : 'note bad' }, ok ? '✔ 평가 기준 만점 합 ' + total + '점 = 보고서 배점' : '⚠ 평가 기준 만점 합 ' + total + '점 ≠ 보고서 배점 ' + cfg.scoring.report + '점 (달라도 저장되지만 비례 환산돼요)'),
+      cfg.reportRubric.map((q, i) => h('div', { class: 'q' },
+        h('div', { class: 'row' }, h('input', { class: 'input grow', value: q.name, placeholder: '평가 기준 이름', onInput: e => { q.name = e.target.value; } }), h('b', null, '최대 ' + mx(q) + '점'), h('button', { class: 'btn sm danger', onclick: () => { cfg.reportRubric.splice(i, 1); draw(); } }, '기준 삭제')),
+        q.levels.map((l, j) => h('div', { class: 'row', style: { margin: '3px 0' } },
+          h('input', { class: 'input', type: 'number', min: 0, style: { width: '80px' }, value: l.score, onchange: e => { l.score = Number(e.target.value); draw(); } }),
+          h('input', { class: 'input grow', value: l.desc, placeholder: '수준 설명', onInput: e => { l.desc = e.target.value; } }),
+          h('button', { class: 'btn sm danger', onclick: () => { q.levels.splice(j, 1); draw(); } }, '✕'))),
+        h('button', { class: 'btn sm', onclick: () => { q.levels.push({ score: 0, desc: '' }); draw(); } }, '+ 단계'))),
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { cfg.reportRubric.push({ id: 'r' + (cfg.reportRubric.length + 1) + Math.random().toString(36).slice(2, 4), name: '', levels: [{ score: 4, desc: '우수' }, { score: 2, desc: '보통' }] }); draw(); } }, '+ 평가 기준'),
+        h('button', { class: 'btn primary', onclick: async () => {
+          const bad = cfg.reportRubric.find(q => !q.name.trim() || q.levels.length < 2 || new Set(q.levels.map(l => l.score)).size !== q.levels.length);
+          if (bad) return toast('각 평가 기준에 이름이 있어야 하고, 점수 단계는 2개 이상이며 점수가 겹치면 안 돼요.', 'bad');
+          try { await saveTeam(aid, { reportRubric: cfg.reportRubric }); toast('보고서 평가 기준을 저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
+        } }, '💾 평가 기준 저장')));
+  };
+  reg(draw); draw();
+  return h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '📘 보고서 평가 기준 (루브릭)'),
+    h('p', { class: 'muted small' }, '팀 보고서를 채점할 때 쓰는 기준이에요. 단계 점수는 평가계획서의 급간과 같게 넣으세요. 채점 화면에서는 여기 있는 점수만 고를 수 있어요.'), box);
 }
 
 // ═════════ 발표 · 녹음 ═════════
@@ -312,6 +370,20 @@ async function tPeer(a, aid, redraw) {
   const wBox = h('div');
   const wrap = h('div');
   const sumEl = h('b');
+  const explBox = h('div');
+  const mxOf = arr => (arr || []).reduce((x, q) => x + Math.max(0, ...q.levels.map(l => l.score)), 0);
+  function drawExpl() {
+    const on = cfg.targets.filter(t => t.on), planPts = a.team.scoring.peer, wsum = on.reduce((x, t) => x + t.weight, 0);
+    mount(explBox,
+      h('p', { class: 'small' }, '평가마다 만점이 달라서(조원 평가·발표 평가·교사 평가) 먼저 ', h('b', null, '자기 만점 대비 비율(%)'), '로 맞춘 뒤 비중대로 합쳐요. 그 종합(%)이 들어가는 급간의 점수가 동료평가 점수가 돼요.'),
+      h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['평가', '만점(문항 합)', '비중', '비율 계산'].map(x => h('th', null, x)))),
+        h('tbody', null, on.map(t => h('tr', null, h('td', null, t.label), h('td', { class: 'num' }, mxOf(items[t.id]) || '문항 없음'), h('td', { class: 'num' }, t.weight + '%' + (wsum ? ' (' + Math.round(t.weight / wsum * 1000) / 10 + '%)' : '')),
+          h('td', { class: 'small' }, t.id === 'mate' ? '내가 받은 조원 평가 점수의 평균 ÷ 만점' : t.id === 'class' ? '우리 조가 다른 조에게 받은 발표 평가의 건당 평균 ÷ 만점' : '교사가 준 점수 ÷ 만점')))))),
+      h('p', { class: 'small muted' }, '종합(%) = Σ(비중 × 비율) ÷ Σ(점수가 있는 평가의 비중) → 급간 → 환산 점수(만점 ' + cfg.maxScore + '점). 빠진 평가가 있으면 남은 평가의 비중으로 다시 계산하고 비고에 표시해요.'),
+      cfg.maxScore === planPts ? h('div', { class: 'note ok' }, '✔ 환산 만점 ' + cfg.maxScore + '점 = 점수 구성의 동료평가 배점이에요. 급간 점수가 그대로 학생 점수가 돼요.')
+        : h('div', { class: 'note bad' }, '⚠ 환산 만점(' + cfg.maxScore + '점)이 점수 구성의 동료평가 배점(' + planPts + '점)과 달라요. 이대로면 비례 환산돼서 평가계획서에 없는 점수가 나올 수 있어요. ',
+          h('button', { class: 'btn sm', onclick: () => { cfg.maxScore = planPts; drawCfg(); drawExpl(); } }, '환산 만점을 ' + planPts + '점으로 맞추기'), ' (급간 점수도 ' + planPts + '점 이하로 고쳐야 해요)'));
+  }
   function bandErr() {
     const b = cfg.bands.slice().sort((x, y) => y.min - x.min);
     if (b.length < 2) return '급간은 2개 이상 필요해요.';
@@ -329,7 +401,7 @@ async function tPeer(a, aid, redraw) {
       h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '종합 점수(%) 이상'), h('th', null, '→ 환산 점수'), h('th', null, ''))), h('tbody', null, cfg.bands.map((b, i) => h('tr', null, h('td', null, h('input', { class: 'input', type: 'number', value: b.min, style: { width: '90px' }, onchange: e => { b.min = Number(e.target.value); drawCfg(); } })), h('td', null, h('input', { class: 'input', type: 'number', value: b.score, style: { width: '90px' }, onchange: e => { b.score = Number(e.target.value); drawCfg(); } })), h('td', null, h('button', { class: 'btn sm danger', onclick: () => { cfg.bands.splice(i, 1); drawCfg(); } }, '✕'))))))),
       h('button', { class: 'btn sm', onclick: () => { cfg.bands.push({ min: 50, score: 0 }); drawCfg(); } }, '+ 급간'), err ? h('div', { class: 'note bad' }, '⚠ ' + err) : h('div', { class: 'note ok' }, '✔ 가능한 환산 점수: ' + cfg.bands.map(b => b.score).sort((x, y) => y - x).join(' / ') + '점 (이 외의 점수는 나오지 않아요)'));
     sumEl.textContent = cfg.targets.filter(x => x.on).reduce((s, x) => s + x.weight, 0) + '%';
-    drawItems();
+    drawItems(); drawExpl();
   }
   function drawItems() {
     mount(wrap, cfg.targets.filter(t => t.on).map(t => {
@@ -342,6 +414,7 @@ async function tPeer(a, aid, redraw) {
     }));
   }
   drawCfg();
+  drawExpl();
   const up = h('input', { type: 'file', accept: '.txt,.md,.csv,.docx,.xlsx', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const x = await extractForAI(f); await gen('upload', x.text); } catch (er) { toast(er.message, 'bad'); } e.target.value = ''; } });
   async function gen(mode, text) {
     toast('✨ 평가 문항을 만드는 중…');
@@ -370,6 +443,7 @@ async function tPeer(a, aid, redraw) {
   }
   return h('div', null,
     h('div', { class: 'card' }, h('h3', null, '⭐ 평가 대상 · 비중 · 급간'), wBox),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🧮 동료평가 환산 방식 (조원 · 조별 발표 후 동료 · 교사)'), explBox),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '평가 문항'),
       h('div', { class: 'grid g2' }, h('div', { class: 'card' }, h('b', null, '① 평가계획으로 AI가 자동 생성'), h('div', null, h('button', { class: 'btn hot', style: { marginTop: '6px' }, onclick: () => gen('ai') }, '✨ 문항 만들기')), h('p', { class: 'muted small' }, '평가계획(⚙ 기본설정의 계획 내용)의 평가 기준 급간을 반영해요.')),
         h('div', { class: 'card' }, h('b', null, '② 내가 만든 평가 문항 파일 올리기'), h('div', { style: { marginTop: '6px' } }, up), h('p', { class: 'muted small' }, 'docx·txt·xlsx의 문항을 읽어 점수 단계로 구성해요.'))), wrap,
@@ -397,5 +471,5 @@ async function tScore(a, aid, redraw) {
     h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h3', null, '📘 팀 보고서 채점'), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { const r = await rpc('gradeRelease', { aid, release: !a.released }); toast(r.released ? '결과를 공개했어요 🎉' : '비공개로 바꿨어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, a.released ? '결과 비공개로' : '📢 결과 공개'), h('button', { class: 'btn', onclick: () => download('팀프로젝트_점수.csv', csv([['학번', '팀', ...parts.map(p => pl[p]), '합계'], ...sc.result.rows.map(r => [r.sid, r.area, ...parts.map(p => r.parts[p] == null ? '' : r.parts[p]), r.total])])) }, 'CSV'))),
       h('p', { class: 'muted small' }, '보고서 점수는 팀 단위로 채점하고, 개인 차이는 이해도·동료평가·과정평가와 개인 조정(사유 기록)으로 반영해요.')),
     h('div', { style: { marginTop: '10px' } }, cards.length ? cards : h('p', { class: 'muted' }, '팀이 없어요.')),
-    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🏆 학생별 점수 (만점 ' + a.settings.points + ')'), tbl));
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '🏆 학생별 점수 (만점 ' + a.settings.points + ')'), (sc.result.warnings || []).map(w => h('div', { class: 'note bad' }, '⚠ ' + w)), tbl));
 }

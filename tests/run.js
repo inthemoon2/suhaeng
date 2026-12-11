@@ -372,6 +372,53 @@ test('팀 역할: 역할 하나만 저장·추가·삭제, 조장은 한 명, �
   const re = await call('teamSuggestRoles', { aid, topic: '지역 문제', hint: '발표 담당을 따로' }, t.cookie); assert.ok(re.body.roles.length >= 5);
 });
 
+test('팀 프로젝트: 평가계획서로 점수 구성·동료평가 급간 만들기와 환산', async () => {
+  const D = require('../lib/domain');
+  const plan = '팀 프로젝트 100점 만점. 팀 보고서 40점, 역할 이해도 평가 20점, 동료평가 20점, 과정 평가 20점.\n동료평가 반영: 교사 평가 40%, 조원 평가 30%, 조별 발표 후 동료 평가 30%.\n종합 85% 이상 20점, 70% 이상 16점, 55% 이상 12점, 55% 미만 8점';
+  const ex = D.extractScoringFromPlan(plan);
+  assert.deepStrictEqual(ex.points, { report: 40, quiz: 20, peer: 20, process: 20 });
+  assert.deepStrictEqual(ex.weights, { mate: 30, class: 30, teacher: 40 });
+  assert.deepStrictEqual(ex.bands.map(b => b.score), [20, 16, 12, 8]); assert.strictEqual(ex.bands[3].min, 0);
+  // 계획서에 없는 값은 지어내지 않는다
+  const none = D.extractScoringFromPlan('협력해서 프로젝트를 수행한다.');
+  assert.deepStrictEqual(none.points, {}); assert.deepStrictEqual(none.weights, {}); assert.strictEqual(none.bands, null);
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const cur = (await call('assessGet', { aid }, t.cookie)).body.assess;
+  // 계획서가 없으면 거부
+  await call('assessSave', { assess: { id: aid, plan: '' } }, t.cookie);
+  const no = await call('teamGenScoring', { aid }, t.cookie); assert.ok(no.status >= 400);
+  await call('assessSave', { assess: { id: aid, plan } }, t.cookie);
+  const g = await call('teamGenScoring', { aid }, t.cookie); assert.strictEqual(g.status, 200, JSON.stringify(g.body));
+  const P = g.body.proposal;
+  assert.strictEqual(P.scoring.peer, 20); assert.strictEqual(P.peer.maxScore, 20);
+  assert.ok(P.found.bands && P.found.points.report);
+  const rubMax = P.reportRubric.reduce((x, q) => x + Math.max(...q.levels.map(l => l.score)), 0);
+  assert.strictEqual(rubMax, P.scoring.report, '보고서 기준 만점 합 = 보고서 배점');
+  // 적용 후 환산: 급간 밖의 점수는 나올 수 없다
+  const peer = JSON.parse(JSON.stringify(cur.team.peer));
+  peer.targets.forEach(x => { x.weight = P.peer.weights[x.id]; }); peer.bands = P.peer.bands; peer.maxScore = P.peer.maxScore;
+  const sv = await call('assessSave', { assess: { id: aid, team: { scoring: P.scoring, reportRubric: P.reportRubric, peer } } }, t.cookie);
+  assert.strictEqual(sv.status, 200, JSON.stringify(sv.body));
+  const agg = (await call('peerAggregate', { aid }, t.cookie)).body.agg;
+  const allowed = new Set(P.peer.bands.map(b => b.score));
+  assert.ok(agg.rows.every(r => r.score == null || allowed.has(r.score)), '급간에 없는 점수가 계산됨');
+  assert.ok(agg.rows.some(r => r.score != null), '계산된 학생이 있어야 함');
+  const sc = (await call('teamScores', { aid }, t.cookie)).body.result;
+  assert.ok(!sc.warnings.some(w => /동료평가 환산 만점/.test(w)), '배점이 같으면 경고 없음');
+  assert.ok(sc.rows.every(r => r.parts.peer == null || allowed.has(r.parts.peer)), '동료평가 점수도 급간 점수 그대로');
+  // 환산 만점이 배점과 다르면 경고
+  const bad = JSON.parse(JSON.stringify(peer)); bad.maxScore = 10; bad.bands = [{ min: 70, score: 10 }, { min: 0, score: 6 }];
+  await call('assessSave', { assess: { id: aid, team: { peer: bad } } }, t.cookie);
+  const sc2 = (await call('teamScores', { aid }, t.cookie)).body.result;
+  assert.ok(sc2.warnings.some(w => /동료평가 환산 만점/.test(w)));
+  // 급간이 맞지 않는 값은 저장 거부(0% 급간 없음)
+  const worse = JSON.parse(JSON.stringify(peer)); worse.bands = [{ min: 85, score: 20 }, { min: 70, score: 16 }];
+  const rej = await call('assessSave', { assess: { id: aid, team: { peer: worse } } }, t.cookie); assert.ok(rej.status >= 400);
+  // 원래대로
+  await call('assessSave', { assess: { id: aid, team: { scoring: cur.team.scoring, reportRubric: cur.team.reportRubric, peer: cur.team.peer }, plan: cur.plan } }, t.cookie);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }
