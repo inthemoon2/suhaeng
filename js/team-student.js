@@ -2,6 +2,7 @@ import { h, mount, toast, modal, confirmBox, loadingEl, badge, ring, confetti, f
 import { rpc, uploadFile, fileDataUrl, fileBlob } from './api.js';
 import { domToPdf } from './files.js';
 import { getUser } from './main.js';
+import { recCard } from './recorder.js';
 
 export async function teamView(root, aid, pageId) {
   let st = await rpc('tmPoll', { aid });
@@ -242,7 +243,15 @@ export async function teamView(root, aid, pageId) {
   // ── 발표 피드백 ──
   async function presTab() {
     const d = await rpc('presMine', { aid });
-    const box = h('div', null, h('h2', null, '🎤 발표 피드백'), h('p', { class: 'muted' }, '다른 팀의 발표를 보며 잘한 점과 보완할 점을 남겨 주세요.'));
+    const box = h('div', null, h('h2', null, '🎤 발표'));
+    // 우리 팀 발표 녹음: 발표하는 팀원이 휴대폰·노트북으로 녹음. 교사의 피드백 녹음과는 따로 저장되고 교사 화면에서 합쳐져요.
+    const mine = h('div', { class: 'card ai-zone', style: { marginBottom: '14px' } });
+    const drawMine = recs => mount(mine, h('h3', null, '🎙 우리 팀 발표 녹음'),
+      h('p', { class: 'muted' }, '발표하는 사람이 [녹음 시작]을 누르고 발표하세요. 말한 내용이 글로 바뀌고, [저장]하면 선생님 화면의 우리 팀 발표 내용 칸에 들어가요. 소리 파일은 저장하지 않고 글만 암호화해서 저장해요. 선생님의 피드백은 선생님이 따로 녹음하세요.'),
+      recCard({ saveLabel: '발표 내용 저장', placeholder: '발표를 녹음하면 여기에 글로 쌓여요. 잘못 인식된 부분은 고쳐도 돼요.', onSave: async text => { await rpc('presStudentSave', { aid, transcript: text }); toast('발표 내용을 저장했어요 🎙', 'ok'); const d2 = await rpc('presMine', { aid }); drawMine(d2.recs || []); } }),
+      recs.length ? h('div', { style: { marginTop: '10px' } }, h('b', { class: 'small' }, '저장한 발표 기록 ' + recs.length + '건'), recs.map(r => h('details', null, h('summary', null, fmtDate(r.t) + ' · ' + r.by), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, r.summary), h('details', null, h('summary', { class: 'muted small' }, '받아 적은 원문'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' }, class: 'small' }, r.transcript))))) : null);
+    drawMine(d.recs || []);
+    box.append(mine, h('h3', null, '다른 팀 발표 피드백'), h('p', { class: 'muted' }, '다른 팀의 발표를 보며 잘한 점과 보완할 점을 남겨 주세요.'));
     d.teams.forEach(t => {
       const ta = h('textarea', { rows: 3, maxlength: 600, placeholder: '잘한 점 / 보완할 점' }, t.text);
       box.append(h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, t.area + ' 팀'), ta, h('button', { class: 'btn sm primary', style: { marginTop: '8px' }, onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: ta.value, public: false }); toast('저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장')));

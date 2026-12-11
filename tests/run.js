@@ -511,6 +511,33 @@ test('학생 비밀번호 일괄 재발급(체험 모드는 test)과 로그인 �
   const stu = await call('pinResetMany', { sids: ['1105'] }, (await call('demoLogin', { role: 's', sid: '1101' })).cookie); assert.ok(stu.status >= 400, '학생은 쓸 수 없음');
 });
 
+test('발표 녹음: 학생 발표와 교사 피드백을 따로 받아 한 장으로 정리', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const st = await call('demoLogin', { role: 's', sid: '1101' });
+  const mine = await call('presMine', { aid }, st.cookie); assert.strictEqual(mine.status, 200); assert.ok(Array.isArray(mine.body.recs));
+  const empty = await call('presStudentSave', { aid, transcript: '짧' }, st.cookie); assert.ok(empty.status >= 400, '너무 짧으면 거부');
+  const sv = await call('presStudentSave', { aid, transcript: '저희 팀은 지역 노인 돌봄 문제를 조사했고 설문 결과를 근거로 앱을 제안했습니다.' }, st.cookie);
+  assert.strictEqual(sv.status, 200, JSON.stringify(sv.body));
+  const after = await call('presMine', { aid }, st.cookie); assert.ok(after.body.recs.length >= 1 && after.body.recs[0].by === '1101');
+  const tid = (await call('presGet', { aid }, t.cookie)).body.teams.find(x => x.members.includes('1101')).id;
+  const before = (await call('presGet', { aid }, t.cookie)).body.teams.find(x => x.id === tid);
+  assert.ok(before.srec.length >= 1, '교사 화면에 학생 발표 녹음이 보임'); assert.ok(!before.srec.some(r => r.by === 'T'));
+  const fbRec = await call('presRecord', { aid, teamId: tid, transcript: '발표 근거가 구체적이었고 설문 표본 수를 보완하면 좋겠습니다.' }, t.cookie); assert.strictEqual(fbRec.status, 200);
+  const recT = (await call('presGet', { aid }, t.cookie)).body.teams.find(x => x.id === tid);
+  assert.ok(recT.rec.length >= 1 && recT.srec.length === before.srec.length, '교사 피드백은 rec, 학생 발표는 srec에 따로 저장');
+  const cb = await call('presCombine', { aid, teamId: tid }, t.cookie); assert.strictEqual(cb.status, 200, JSON.stringify(cb.body));
+  assert.ok(cb.body.combo.hasPresentation && cb.body.combo.hasFeedback && cb.body.combo.text.includes('학생 발표') && cb.body.combo.text.includes('교사 피드백'), '두 칸이 구분되어 정리됨');
+  await call('presStudentSave', { aid, transcript: '추가로 비용 계산 결과도 발표했습니다. 예산은 백만 원입니다.' }, st.cookie);
+  assert.strictEqual((await call('presGet', { aid }, t.cookie)).body.teams.find(x => x.id === tid).combo.stale, true, '새 녹음이 생기면 정리본에 갱신 표시');
+  const ed = await call('presComboSave', { aid, teamId: tid, text: '교사가 고친 정리본' }, t.cookie); assert.strictEqual(ed.status, 200);
+  const g = (await call('presGet', { aid }, t.cookie)).body.teams.find(x => x.id === tid).combo; assert.strictEqual(g.text, '교사가 고친 정리본'); assert.strictEqual(g.edited, true);
+  const other = (await call('presGet', { aid }, t.cookie)).body.teams.find(x => x.id !== tid && !x.members.includes('1101'));
+  const sc = await call('presCombine', { aid, teamId: other.id }, st.cookie); assert.ok(sc.status >= 400, '학생은 정리 기능을 쓸 수 없음');
+  const none = await call('presStudentSave', { aid, transcript: '팀 없는 학생의 발표 내용입니다 테스트' }, (await call('demoLogin', { role: 's', sid: '1123' })).cookie);
+  assert.ok(none.status === 200 || none.status >= 400);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }

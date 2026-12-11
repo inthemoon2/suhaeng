@@ -1,6 +1,7 @@
 import { h, mount, toast, modal, confirmBox, promptBox, badge, loadingEl, download, csv, clsLabel, fmtDate, fmtTime, safeLink } from './ui.js';
 import { rpc } from './api.js';
 import { extractForAI } from './files.js';
+import { recCard } from './recorder.js';
 
 const PHASES = [['profile', '① 진로 입력'], ['forming', '② 팀 편성'], ['roles', '③ 역할 선택'], ['running', '④ 프로젝트 진행'], ['closed', '⑤ 종료']];
 const saveTeam = async (aid, team) => { await rpc('assessSave', { assess: { id: aid, team } }); };
@@ -359,31 +360,41 @@ function rubricCard(cfg, aid, redraw, reg) {
 }
 
 // ═════════ 발표 · 녹음 ═════════
+// 학생 발표(팀원이 녹음)와 교사 피드백(교사가 뒤에서 녹음)은 따로 만들어지므로, 팀마다 두 칸으로 나눠 보여 주고 한 장으로 합쳐 정리한다.
 async function tPresent(a, aid, redraw) {
   const d = await rpc('presGet', { aid });
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const box = (title, tone, ...kids) => h('div', { class: 'card', style: { flex: '1 1 320px', minWidth: 0, boxShadow: tone === 's' ? 'inset 0 4px 0 var(--c1)' : 'inset 0 4px 0 var(--gold, #cba258)' } }, h('b', null, title), ...kids);
+  const recList = (arr, empty) => arr.length ? arr.slice().reverse().map(r => h('details', null, h('summary', null, '🎧 ' + fmtDate(r.t) + (r.by ? ' · ' + r.by : '')), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, r.summary), h('details', null, h('summary', { class: 'muted small' }, '받아 적은 원문'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' }, class: 'small' }, r.transcript)))) : h('div', { class: 'muted small', style: { margin: '6px 0' } }, empty);
   const cards = d.teams.map(t => {
     const fb = h('textarea', { rows: 2, placeholder: '이 팀 발표에 대한 교사 피드백(글)', maxlength: 600 });
-    const tr = h('textarea', { rows: 4, placeholder: '녹음하면 인식된 글이 여기에 쌓여요. 잘못 인식된 부분은 직접 고쳐도 돼요.', maxlength: 20000 });
-    let rec = null, running = false, base = '';
-    const status = h('span', { class: 'muted small' }, SR ? '준비됨' : '이 브라우저는 음성 인식을 지원하지 않아요(크롬/엣지 권장). 글을 직접 붙여 넣어도 요약돼요.');
-    const btn = h('button', { class: 'btn', disabled: !SR, onclick: () => {
-      if (running) { rec.stop(); return; }
-      rec = new SR(); rec.lang = 'ko-KR'; rec.continuous = true; rec.interimResults = true; base = tr.value ? tr.value + '\n' : '';
-      rec.onresult = ev => { let fin = '', tmp = ''; for (let i = 0; i < ev.results.length; i++) (ev.results[i].isFinal ? (fin += ev.results[i][0].transcript + ' ') : (tmp += ev.results[i][0].transcript)); tr.value = base + fin + tmp; };
-      rec.onend = () => { running = false; btn.textContent = '🎙 녹음(음성 인식) 시작'; status.textContent = '멈춤'; };
-      rec.onerror = e => { status.textContent = '오류: ' + e.error + (e.error === 'not-allowed' ? ' (마이크 권한을 허용해 주세요)' : ''); };
-      rec.start(); running = true; btn.textContent = '⏹ 멈추기'; status.replaceChildren(h('span', { class: 'rec-dot' }), ' 듣는 중…');
-    } }, '🎙 녹음(음성 인식) 시작');
-    return h('div', { class: 'card', style: { marginBottom: '12px' } },
+    const comboBox = h('div');
+    const drawCombo = c => mount(comboBox, c ? h('div', null,
+      h('div', { class: 'row sp' }, h('b', null, '📋 팀 발표 정리 (학생 발표 + 교사 피드백)'), h('span', { class: 'small muted' }, fmtDate(c.t) + (c.edited ? ' · 직접 수정함' : ''))),
+      c.stale ? h('div', { class: 'note warn', style: { margin: '6px 0' } }, '정리한 뒤에 새 녹음이나 피드백이 추가됐어요. [다시 합쳐 정리]를 눌러 반영하세요.') : null,
+      h('textarea', { rows: 9, id: 'combo-' + t.id, style: { width: '100%' } }, c.text),
+      h('div', { class: 'row', style: { marginTop: '6px' } },
+        h('button', { class: 'btn sm primary', onclick: async () => { try { await rpc('presComboSave', { aid, teamId: t.id, text: document.getElementById('combo-' + t.id).value }); toast('정리본을 저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 고친 내용 저장'),
+        h('button', { class: 'btn sm', onclick: () => combine() }, '🔄 다시 합쳐 정리'))) : null);
+    async function combine() { try { toast('학생 발표와 교사 피드백을 합쳐 정리하는 중…'); const r = await rpc('presCombine', { aid, teamId: t.id }); drawCombo(r.combo); toast('정리했어요', 'ok'); } catch (e) { toast(e.message, 'bad', 8000); } }
+    drawCombo(d_combo(t));
+    function d_combo(x) { return x.combo; }
+    return h('div', { class: 'card', style: { marginBottom: '14px' } },
       h('div', { class: 'row sp' }, h('h3', null, t.area + ' 팀 (' + t.id + ')'), h('span', { class: 'muted small' }, t.members.join(', '))),
-      h('div', null, t.fb.length ? t.fb.map(f => h('div', { class: 'small' }, badge(f.by === 'T' ? '교사' : '학생 ' + (f.who || ''), f.by === 'T' ? 'info' : ''), ' ', f.text)) : h('div', { class: 'muted small' }, '아직 피드백이 없어요')),
-      h('div', { class: 'row', style: { marginTop: '8px' } }, h('span', { class: 'grow' }, fb), h('button', { class: 'btn sm primary', onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: fb.value, public: false }); toast('저장', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '피드백 저장')),
-      h('div', { class: 'ai-zone', style: { marginTop: '10px' } }, h('div', { class: 'row' }, btn, status), tr, h('button', { class: 'btn sm hot', style: { marginTop: '6px' }, onclick: async () => { try { toast('요약하는 중…'); const r = await rpc('presRecord', { aid, teamId: t.id, transcript: tr.value }); toast('요약을 저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '글로 정리·요약해서 저장')),
-      t.rec.length ? h('div', { style: { marginTop: '8px' } }, t.rec.slice().reverse().map(r => h('details', null, h('summary', null, '🎧 ' + fmtDate(r.t) + ' 요약'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, r.summary), h('details', null, h('summary', { class: 'muted small' }, '전사 원문'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' }, class: 'small' }, r.transcript))))) : null);
+      h('div', { class: 'row', style: { alignItems: 'stretch', gap: '12px', flexWrap: 'wrap', margin: '8px 0' } },
+        box('👩‍🎓 학생 발표 내용', 's',
+          h('p', { class: 'muted small' }, '팀원이 자기 활동지의 발표 탭에서 녹음하면 여기에 들어와요.'),
+          recList(t.srec || [], '아직 학생 발표 녹음이 없어요.'),
+          recCard({ saveLabel: '이 팀 발표 내용으로 저장(대신 녹음)', hint: '학생이 녹음하지 못했을 때 교사가 직접 녹음하거나 붙여 넣을 수도 있어요.', rows: 3, onSave: async text => { await rpc('presRecord', { aid, teamId: t.id, transcript: text, kind: 'presentation' }); toast('학생 발표 내용으로 저장했어요', 'ok'); redraw(); } })),
+        box('🧑‍🏫 교사 피드백', 't',
+          h('div', null, t.fb.length ? t.fb.map(f => h('div', { class: 'small' }, badge(f.by === 'T' ? '교사' : '학생 ' + (f.who || ''), f.by === 'T' ? 'info' : ''), ' ', f.text)) : h('div', { class: 'muted small' }, '아직 피드백 글이 없어요')),
+          h('div', { class: 'row', style: { marginTop: '6px' } }, h('span', { class: 'grow' }, fb), h('button', { class: 'btn sm primary', onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: fb.value, public: false }); toast('저장', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '피드백 저장')),
+          recList(t.rec || [], '아직 교사 피드백 녹음이 없어요.'),
+          recCard({ saveLabel: '교사 피드백 저장', hint: '발표가 끝난 뒤 뒤쪽에서 이 팀의 [녹음 시작]을 누르고 피드백을 말해 주세요.', rows: 3, onSave: async text => { await rpc('presRecord', { aid, teamId: t.id, transcript: text }); toast('교사 피드백을 저장했어요', 'ok'); redraw(); } }))),
+      h('button', { class: 'btn hot', onclick: () => combine() }, '📋 학생 발표 + 교사 피드백 합쳐 정리'),
+      comboBox);
   });
   return h('div', null,
-    h('div', { class: 'card' }, h('h3', null, '🎤 발표 피드백 · 녹음 요약'), h('p', { class: 'muted' }, '조별로 피드백 칸이 따로 있어요. 녹음 버튼을 누르면 말하는 내용이 글자로 바뀌고, 저장하면 Claude가 잘한 점·보완할 점·후속 과제로 요약해요. 오디오 파일은 저장하지 않고 글과 요약만 암호화 저장해요.'),
+    h('div', { class: 'card' }, h('h3', null, '🎤 발표 녹음 · 피드백 정리'), h('p', { class: 'muted' }, '교실 앞에서 발표하는 학생과 뒤에서 피드백하는 교사가 같은 기기로 녹음하기 어려우니, 두 녹음을 따로 받아요. 학생은 자기 활동지의 발표 탭에서 녹음하고, 교사는 이 화면에서 해당 팀 카드의 [교사 피드백 녹음]을 누르세요. 팀마다 두 칸이 따로 정리되고, [합쳐 정리]를 누르면 한 장으로 모여요. 소리 파일은 저장하지 않고 글과 요약만 암호화해서 저장해요.'),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: d.released, onchange: async e => { try { await saveTeam(aid, { presReleased: e.target.checked }); toast(e.target.checked ? '각 팀이 받은 피드백을 볼 수 있어요' : '비공개로 바꿨어요', 'ok'); } catch (er) { toast(er.message, 'bad'); } } }), '팀에게 받은 피드백 공개(교사 피드백과 공개한 학생 피드백)')),
     h('div', { style: { marginTop: '12px' } }, cards.length ? cards : h('p', { class: 'muted' }, '아직 팀이 없어요.')));
 }
