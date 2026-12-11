@@ -349,6 +349,29 @@ test('명단 175명을 6명씩 나눠 올려도 전부 등록되고, 중복 학�
   assert.strictEqual(after - before, 175, '175명 모두 등록');
 });
 
+test('팀 역할: 역할 하나만 저장·추가·삭제, 조장은 한 명, 학생이 고른 역할은 삭제 불가', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team').id;
+  const get = async () => (await call('assessGet', { aid }, t.cookie)).body.assess.team;
+  const before = await get(); const first = before.roles[1];
+  const r1 = await call('teamRoleSave', { aid, role: { id: first.id, name: '지역 데이터 수집 담당', desc: '새 설명', guide: '새 안내', tguide: '교사용', leader: false } }, t.cookie);
+  assert.strictEqual(r1.status, 200, JSON.stringify(r1.body));
+  const mid = await get();
+  assert.strictEqual(mid.roles[1].name, '지역 데이터 수집 담당'); assert.strictEqual(mid.roles[1].tguide, '교사용');
+  assert.strictEqual(mid.roles[0].name, before.roles[0].name, '다른 역할은 그대로');
+  assert.strictEqual(mid.roles.length, before.roles.length);
+  const add = await call('teamRoleSave', { aid, role: { id: 'rnew01', name: '발표 담당', desc: 'd', guide: 'g', leader: true } }, t.cookie);
+  assert.strictEqual(add.body.role.id, 'rnew01'); assert.strictEqual(Object.values(add.body.leaders).filter(Boolean).length, 1, '조장은 한 명');
+  const empty = await call('teamRoleSave', { aid, role: { id: 'rnew02', name: '  ' } }, t.cookie); assert.ok(empty.status >= 400);
+  const used = before.roles.find(r => r.id !== 'rnew01');
+  const tm = (await call('teamOverview', { aid }, t.cookie)).body;
+  const holder = tm.teams.flatMap(x => Object.values(x.roles || {}).flat());
+  if (holder.length) { const rid = holder[0]; const d = await call('teamRoleDelete', { aid, id: rid }, t.cookie); assert.ok(d.status >= 400 && /이미/.test(d.body.error), '학생이 고른 역할은 삭제 불가'); }
+  const del = await call('teamRoleDelete', { aid, id: 'rnew01' }, t.cookie); assert.strictEqual(del.status, 200);
+  const after = await get(); assert.ok(!after.roles.some(r => r.id === 'rnew01')); assert.ok(after.roles.some(r => r.leader), '조장이 항상 있음');
+  const re = await call('teamSuggestRoles', { aid, topic: '지역 문제', hint: '발표 담당을 따로' }, t.cookie); assert.ok(re.body.roles.length >= 5);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }

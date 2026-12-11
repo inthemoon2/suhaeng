@@ -33,7 +33,46 @@ async function tTeams(a, aid, redraw) {
   const topic = h('input', { class: 'input', value: a.title || '', placeholder: '예) 우리 지역 쓰레기 문제를 데이터로 해결하기', 'aria-label': '프로젝트 주제' });
   const roles = JSON.parse(JSON.stringify(cfg.roles));
   roles.forEach(r => { r._orig = r.name; });
-  const rolesBox = h('div');
+  // 역할별 저장 상태: 마지막으로 저장한 내용(_saved)과 지금 내용을 비교해 '저장 전 수정'을 알려 준다. _saved가 없으면 새 역할(저장 전).
+  const snap = r => JSON.stringify({ name: r.name || '', desc: r.desc || '', guide: r.guide || '', tguide: r.tguide || '', leader: !!r.leader });
+  const isDirty = r => r._saved === undefined || snap(r) !== r._saved;
+  roles.forEach(r => { r._saved = snap(r); });
+  const rolesBox = h('div'), sumBox = h('div');
+  const drawSum = () => { const n = roles.filter(isDirty).length; mount(sumBox, n ? h('div', { class: 'note warn', style: { margin: '8px 0' } }, '✎ 저장 전 수정이 있는 역할이 ' + n + '개 있어요. 각 역할 카드의 [💾 이 역할 저장]으로 하나씩 저장하거나, 아래 [전체 저장]으로 한꺼번에 저장하세요. (저장하지 않고 이 화면을 벗어나면 사라져요)') : h('p', { class: 'small ok' }, '✔ 모든 역할이 저장돼 있어요.')); };
+  // 조장은 한 명만 가능: 서버가 정한 조장 상태를 다른 역할의 저장 기준에도 반영(저장 전 수정 중인 내용은 건드리지 않는다)
+  function applyLeaders(leaders, except) {
+    roles.forEach(q => {
+      if (q === except || !(q.id in leaders) || q._saved === undefined) return;
+      const wasDirty = snap(q) !== q._saved, o = JSON.parse(q._saved); o.leader = leaders[q.id]; q._saved = JSON.stringify(o);
+      if (!wasDirty) q.leader = leaders[q.id];
+    });
+  }
+  async function saveOne(r, btn) {
+    if (!r.name.trim()) return toast('역할 이름을 적어 주세요.', 'bad');
+    btn.disabled = true; btn.textContent = '저장 중…';
+    try {
+      const x = await rpc('teamRoleSave', { aid, role: { id: r.id, name: r.name, desc: r.desc, guide: r.guide, tguide: r.tguide || '', leader: !!r.leader } });
+      Object.assign(r, { id: x.role.id, name: x.role.name, desc: x.role.desc, guide: x.role.guide, tguide: x.role.tguide, leader: x.role.leader });
+      r._saved = snap(r); r._orig = r.name; applyLeaders(x.leaders, r);
+      toast("💾 '" + r.name + "' 역할을 저장했어요", 'ok');
+    } catch (e) { toast(e.message, 'bad', 9000); }
+    drawRoles();
+  }
+  async function undoRole(r) {
+    if (!(await confirmBox("'" + (r.name || '새 역할') + "' 역할의 수정 내용을 버리고 마지막 저장 상태로 되돌릴까요?", '되돌리기', 'danger'))) return;
+    Object.assign(r, JSON.parse(r._saved)); r._orig = r.name; drawRoles();
+  }
+  async function removeRole(r) {
+    const unsaved = r._saved === undefined;
+    if (!(await confirmBox("'" + (r.name || '새 역할') + "' 역할을 지울까요?" + (unsaved ? '' : '\n저장된 역할이라 바로 지워져요. 이미 학생이 고른 역할이면 지워지지 않아요.'), '지우기', 'danger'))) return;
+    if (!unsaved) {
+      try { const x = await rpc('teamRoleDelete', { aid, id: r.id }); applyLeaders(x.leaders, null); }
+      catch (e) { return toast(e.message, 'bad', 10000); }
+    }
+    roles.splice(roles.indexOf(r), 1);
+    if (roles.length && !roles.some(q => q.leader)) roles[0].leader = true;
+    drawRoles(); toast('역할을 지웠어요', 'ok');
+  }
   async function aiGuide(r, btn) {   // 역할 이름에 맞게 안내(학생용·교사용) 다시 쓰기
     if (!r.name.trim()) return toast('역할 이름을 먼저 적어 주세요.', 'bad');
     if ((r.guide || r.tguide) && !(await confirmBox("'" + r.name + "' 역할의 설명·안내를 AI가 새로 쓴 내용으로 바꿀까요?", '바꾸기', 'danger'))) return;
@@ -42,30 +81,73 @@ async function tTeams(a, aid, redraw) {
     catch (e) { toast(e.message, 'bad'); }
     drawRoles();
   }
-  async function suggestRoles(btn) {   // 프로젝트 주제를 파악해 역할 구성 제안
+  async function suggestRoles(btn) {   // 프로젝트 주제를 파악해 역할 구성 제안: 마음에 드는 것만 가져오거나 요청을 적어 다시 추천받는다
     btn.disabled = true; btn.textContent = '✨ 주제를 분석하는 중…';
     try {
-      const x = await rpc('teamSuggestRoles', { aid, topic: topic.value });
-      const pick = await modal({ title: '🧭 이 프로젝트에 맞는 역할 구성 제안', wide: true, body: [x.mock ? h('div', { class: 'note warn' }, '모의 AI 예시예요. Claude 키를 넣으면 계획서 내용에 맞게 만들어져요.') : null,
-        h('p', { class: 'muted small' }, '적용하면 현재 역할이 이 구성으로 바뀌어요(저장 전까지는 되돌릴 수 있어요). 학생 안내와 교사 가이드가 함께 채워져요.'),
-        x.roles.map(r => h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name, r.leader ? ' ' : ''), r.leader ? badge('조장', 'warn') : null, h('p', { class: 'muted small' }, r.desc), h('pre', { class: 'small', style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: 0 } }, r.guide)))],
-        actions: [{ label: '취소', value: null }, { label: '이 구성으로 적용', kind: 'primary', value: 'ok' }] });
-      if (pick === 'ok') { roles.length = 0; x.roles.forEach(r => roles.push(Object.assign({ id: 'r' + Math.random().toString(36).slice(2, 7) }, r, { _orig: r.name }))); drawRoles(); toast('역할을 바꿨어요. 아래에서 확인하고 [규칙·역할 저장]을 눌러 주세요.', 'ok'); }
+      let hint = '', x = await rpc('teamSuggestRoles', { aid, topic: topic.value });
+      for (;;) {
+        const picked = new Set(x.roles.map((_, i) => i));
+        const hintIn = h('input', { class: 'input', value: hint, placeholder: '예) 역할을 6개로 / 발표 담당을 따로 / 데이터 분석 중심으로' });
+        const list = x.roles.map((r, i) => h('div', { class: 'card', style: { marginBottom: '8px' } },
+          h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) picked.add(i); else picked.delete(i); } }), h('b', null, r.name), r.leader ? badge('조장', 'warn') : null),
+          h('p', { class: 'muted small' }, r.desc), h('pre', { class: 'small', style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: 0 } }, r.guide)));
+        const pick = await modal({ title: '🧭 이 프로젝트에 맞는 역할 구성 제안', wide: true, dismissable: false, body: [
+          x.mock ? h('div', { class: 'note warn' }, '모의 AI 예시예요. Claude 키를 넣으면 계획서 내용에 맞게 만들어져요.') : null,
+          h('p', { class: 'muted small' }, '마음에 드는 역할만 체크해서 가져오세요. 가져온 뒤에도 역할마다 고치고 하나씩 저장할 수 있어요. 마음에 들지 않으면 요청을 적고 다시 추천받으세요.'),
+          list, F('다시 추천받을 때 요청 (선택)', hintIn)],
+          actions: [{ label: '취소', value: null }, { label: '🔄 다시 추천', value: 'again' }, { label: '체크한 역할을 추가', value: 'add' }, { label: '체크한 역할로 전체 교체', kind: 'primary', value: 'replace' }] });
+        hint = hintIn.value;
+        if (pick === 'again') { btn.textContent = '🔄 다시 추천받는 중…'; x = await rpc('teamSuggestRoles', { aid, topic: topic.value, hint }); continue; }
+        if (!pick) break;
+        const chosen = x.roles.filter((_, i) => picked.has(i));
+        if (!chosen.length) { toast('가져올 역할을 하나 이상 체크해 주세요.', 'bad'); continue; }
+        const mk = (r, leader) => ({ id: 'r' + Math.random().toString(36).slice(2, 7), name: r.name, desc: r.desc, guide: r.guide, tguide: r.tguide || '', leader, _orig: r.name });
+        if (pick === 'replace') {
+          if (roles.length && !(await confirmBox('현재 역할 ' + roles.length + '개가 체크한 역할로 바뀌어요. 아래 [전체 저장]을 눌러야 확정돼요. 계속할까요?', '교체하기', 'danger'))) continue;
+          const lead = chosen.findIndex(r => r.leader);
+          roles.length = 0; chosen.forEach((r, i) => roles.push(mk(r, i === (lead >= 0 ? lead : 0))));
+          toast('역할을 바꿨어요. 각 역할을 고친 뒤 [전체 저장]으로 확정하세요.', 'ok');
+        } else {
+          const room = 10 - roles.length; if (room <= 0) { toast('역할은 최대 10개예요. 먼저 지워 주세요.', 'bad'); continue; }
+          const add = chosen.slice(0, room), hasLead = roles.some(q => q.leader);
+          add.forEach((r, i) => roles.push(mk(r, !hasLead && i === 0)));
+          toast(add.length + '개 역할을 추가했어요(저장 전). 각 역할 카드에서 [💾 이 역할 저장]을 눌러 주세요.' + (add.length < chosen.length ? ' (최대 10개라 일부만 추가)' : ''), 'ok');
+        }
+        drawRoles(); break;
+      }
     } catch (e) { toast(e.message, 'bad'); }
     btn.disabled = false; btn.textContent = '✨ 주제에 맞는 역할 추천받기';
   }
   function drawRoles() {
     mount(rolesBox, roles.map((r, i) => {
-      const renamed = r._orig != null && r.name !== r._orig;
-      const gbtn = h('button', { class: 'btn sm ' + (renamed ? 'hot' : ''), onclick: ev => aiGuide(r, ev.target) }, '✨ 이 역할 이름에 맞게 안내 쓰기');
-      return h('div', { class: 'card', style: { marginBottom: '8px', borderColor: renamed ? 'var(--c1)' : '' } },
-        h('div', { class: 'grid g2' }, F('역할 이름', h('input', { class: 'input', value: r.name, onInput: e => { r.name = e.target.value; }, onchange: () => drawRoles() })), F('한 줄 설명', h('input', { class: 'input', value: r.desc, onInput: e => r.desc = e.target.value }))),
-        renamed ? h('div', { class: 'note warn', style: { margin: '6px 0' } }, "⚠ 역할 이름이 '" + r._orig + "' → '" + r.name + "'(으)로 바뀌었어요. 설명·안내도 새 이름에 맞게 바꿔야 학생이 헷갈리지 않아요. ", gbtn) : null,
-        F('역할 안내(학생이 사전에 읽고, 이 역할의 활동지 맨 위에도 보여요)', h('textarea', { rows: 3, onInput: e => r.guide = e.target.value }, r.guide)),
-        F('🧑‍🏫 교사용 가이드 (학생에게는 보이지 않아요)', h('textarea', { rows: 3, placeholder: '이 역할에서 기대할 결과물, 활동지·이해도 평가 문항 구성 팁, 평가 관점 등', onInput: e => r.tguide = e.target.value }, r.tguide || '')),
-        h('div', { class: 'row sp' }, h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'leader', checked: !!r.leader, onchange: () => roles.forEach((x, j) => x.leader = j === i) }), '조장(점검·수정·제출 권한)'), renamed ? null : gbtn), h('button', { class: 'btn sm danger', onclick: () => { roles.splice(i, 1); drawRoles(); } }, '삭제')));
+      const stat = h('span'), warn = h('div');
+      const gbtn = h('button', { class: 'btn sm', onclick: ev => aiGuide(r, ev.target) }, '✨ 이 역할 이름에 맞게 안내 쓰기');
+      const saveBtn = h('button', { class: 'btn sm primary', onclick: ev => saveOne(r, ev.target) }, '💾 이 역할 저장');
+      const undoBtn = h('button', { class: 'btn sm', onclick: () => undoRole(r) }, '↩ 되돌리기');
+      const card = h('div', { class: 'card', style: { marginBottom: '10px' } });
+      const refresh = () => {
+        const d = isDirty(r), renamed = r._orig != null && r.name !== r._orig;
+        mount(stat, d ? badge(r._saved === undefined ? '🆕 새 역할 · 저장 전' : '✎ 수정됨 · 저장 전', 'warn') : badge('✔ 저장됨', 'ok'));
+        saveBtn.disabled = !d; undoBtn.style.display = d && r._saved !== undefined ? '' : 'none';
+        gbtn.className = 'btn sm' + (renamed ? ' hot' : '');
+        card.style.boxShadow = d ? 'inset 5px 0 0 var(--gold, #cba258)' : ''; card.style.borderColor = renamed ? 'var(--c1)' : '';
+        mount(warn, renamed ? h('div', { class: 'note warn', style: { margin: '6px 0' } }, "⚠ 역할 이름이 '" + r._orig + "' → '" + r.name + "'(으)로 바뀌었어요. 설명·안내도 새 이름에 맞게 바꿔야 학생이 헷갈리지 않아요. 아래 [✨ 이 역할 이름에 맞게 안내 쓰기]를 눌러 보세요.") : null);
+        drawSum();
+      };
+      const bind = k => e => { r[k] = e.target.value; refresh(); };
+      mount(card,
+        h('div', { class: 'row sp' }, h('div', { class: 'row' }, h('b', null, '역할 ' + (i + 1)), stat),
+          h('div', { class: 'row' }, undoBtn, saveBtn, h('button', { class: 'btn sm danger', onclick: () => removeRole(r) }, '삭제'))),
+        h('div', { class: 'grid g2' }, F('역할 이름', h('input', { class: 'input', value: r.name, onInput: bind('name') })), F('한 줄 설명', h('input', { class: 'input', value: r.desc, onInput: bind('desc') }))),
+        warn,
+        F('역할 안내(학생이 사전에 읽고, 이 역할의 활동지 맨 위에도 보여요)', h('textarea', { rows: 3, onInput: bind('guide') }, r.guide)),
+        F('🧑‍🏫 교사용 가이드 (학생에게는 보이지 않아요)', h('textarea', { rows: 3, placeholder: '이 역할에서 기대할 결과물, 활동지·이해도 평가 문항 구성 팁, 평가 관점 등', onInput: bind('tguide') }, r.tguide || '')),
+        h('div', { class: 'row' }, h('label', { class: 'chk' }, h('input', { type: 'radio', name: 'leader', checked: !!r.leader, onchange: () => { roles.forEach(x => { x.leader = x === r; }); drawRoles(); } }), '조장(점검·수정·제출 권한)'), gbtn));
+      refresh();
+      return card;
     }),
-      h('button', { class: 'btn sm', onclick: () => { roles.push({ id: 'r' + Math.random().toString(36).slice(2, 7), name: '새 역할', desc: '', guide: '', tguide: '', leader: false }); drawRoles(); } }, '+ 역할 추가'));
+      h('button', { class: 'btn sm', onclick: () => { if (roles.length >= 10) return toast('역할은 최대 10개예요.', 'bad'); roles.push({ id: 'r' + Math.random().toString(36).slice(2, 7), name: '새 역할', desc: '', guide: '', tguide: '', leader: !roles.some(q => q.leader), _orig: '새 역할' }); drawRoles(); } }, '+ 역할 추가'));
+    drawSum();
   }
   drawRoles();
   const board = h('div');
@@ -104,7 +186,7 @@ async function tTeams(a, aid, redraw) {
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 규칙 · 역할'),
       h('div', { class: 'row' }, F('팀 최대 인원', maxSize), F('반별 팀 수(권장 6~7)', teamCount), F('한 명이 맡을 수 있는 역할 수', maxRoles, '기본 2개'), F('한 역할을 맡을 수 있는 인원', maxPer, '기본 2명')),
       h('div', { class: 'note', style: { margin: '10px 0' } }, h('b', null, '🧭 프로젝트 주제에 맞는 역할 구성'), h('p', { class: 'muted small' }, '프로젝트 주제를 적고 [역할 추천받기]를 누르면, 주제와 평가계획서를 바탕으로 이 프로젝트에 맞는 역할·학생 안내·교사 가이드를 만들어 드려요. 역할 이름을 직접 바꾸면 그 이름에 맞게 안내를 다시 쓰라고 알려 드려요.'), h('div', { class: 'row' }, h('div', { class: 'grow' }, topic), h('button', { class: 'btn hot', onclick: ev => suggestRoles(ev.target) }, '✨ 주제에 맞는 역할 추천받기'))),
-      rolesBox, h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: async () => { try { await saveTeam(aid, { maxSize: Number(maxSize.value), teamCount: Number(teamCount.value), maxRolesPerStudent: Number(maxRoles.value), maxPerRole: Number(maxPer.value), roles }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '규칙·역할 저장')),
+      sumBox, rolesBox, h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: async () => { try { await saveTeam(aid, { maxSize: Number(maxSize.value), teamCount: Number(teamCount.value), maxRolesPerStudent: Number(maxRoles.value), maxPerRole: Number(maxPer.value), roles }); toast('저장했어요', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 규칙 + 전체 역할 저장')),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 편성 (영역 이름 수정 · 팀원 이동 가능)'), board));
 }
 
