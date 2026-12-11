@@ -552,6 +552,18 @@ test('교사 평가: 학생별 점수 저장·불러오기와 학기 계획안 �
   assert.ok(!('semesterPlan' in (await call('cfgGet', {}, t.cookie)).body.cfg), '학기 계획안은 더 이상 저장하지 않음');
 });
 
+test('미참여 학생: 반 일부만 빠진 평가의 결석생을 학번순으로, 반 전체 미참여는 제외', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const r = await call('absentBoard', {}, t.cookie); assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.assessments.length >= 1, '체험 자료에는 미참여 학생이 있음');
+  for (const a of r.body.assessments) for (const g of a.groups) {
+    assert.ok(g.joined > 0 && g.absent.length > 0, '반 전체 미참여/전원 참여 평가는 제외');
+    assert.deepStrictEqual(g.absent, [...g.absent].sort(), '학번순 정렬'); assert.strictEqual(g.joined + g.absent.length, g.total);
+    assert.ok(g.absent.every(sid => sid.slice(0, 2) === g.cls));
+  }
+  const st = await call('absentBoard', {}, (await call('demoLogin', { role: 's', sid: '1101' })).cookie); assert.ok(st.status >= 400, '학생은 볼 수 없음');
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); pass++; console.log('  ✓', name); }

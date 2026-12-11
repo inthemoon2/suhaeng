@@ -83,6 +83,7 @@ async function route() {
       if (parts[0] === 'roster') { mod = await import('./teacher.js'); fn = mod.rosterView; }
       else if (parts[0] === 'guide') { mod = await import('./teacher.js'); fn = mod.guideView; }
       else if (parts[0] === 'final') { mod = await import('./t-final.js'); fn = mod.finalView; }
+      else if (parts[0] === 'absent') { mod = await import('./t-absent.js'); fn = mod.absentView; }
       else if (parts[0] === 'a' && id) { mod = await import('./t-assess.js'); fn = mod.assessView; args = [id, parts[2] || 'edit', parts[3]]; }
       else { mod = await import('./teacher.js'); fn = mod.homeView; }
     } else {
@@ -97,7 +98,7 @@ async function route() {
 }
 function shell(root, parts) {
   const isT = S.user.role === 't';
-  const items = isT ? [['', '대시보드'], ['roster', '학생 명단'], ['final', '성적·세특'], ['guide', '사용 안내']] : [['', '내 수행평가']];
+  const items = isT ? [['', '대시보드'], ['roster', '학생 명단'], ['final', '성적·세특'], ['absent', '미참여 학생'], ['guide', '사용 안내']] : [['', '내 수행평가']];
   const nav = h('nav', { class: 'nav', 'aria-label': '메뉴' }, items.map(([k, l]) => h('a', { href: '#/' + k, class: (parts[0] || '') === k || (k === '' && ['a', 'r', 'team'].includes(parts[0])) ? 'on' : '' }, l)));
   const navM = h('nav', { class: 'nav-m', 'aria-label': '메뉴' }, items.map(([k, l]) => h('a', { href: '#/' + k, class: (parts[0] || '') === k ? 'on' : '' }, l)));
   const bar = h('header', { class: 'topbar' },
