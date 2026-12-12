@@ -213,3 +213,7 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--bg)
 .lead-head { margin: 18px 0 4px; }
 .field.lead-field { border-left: 4px solid var(--c2); padding-left: 12px; background: color-mix(in srgb, var(--green-light) 40%, transparent); border-radius: 8px; }
 .q.lead-q { border-left: 4px solid var(--c2); padding-left: 10px; }
+
+/* 팀 프로젝트 학생 화면: 메뉴를 한 줄로(좁은 화면에서는 옆으로 밀어서 보기) */
+.page-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
+.page-tab { flex: 0 0 auto; white-space: nowrap; padding: 7px 13px; font-size: .93rem; }

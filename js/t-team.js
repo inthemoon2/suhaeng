@@ -208,12 +208,13 @@ async function tTeams(a, aid, redraw) {
 async function tTasks(a, aid, redraw) {
   const cfg = JSON.parse(JSON.stringify(a.team));
   let mode = cfg.genMode;
+  const sheetRoles = () => cfg.roles.filter(r => !r.leader);   // 조장(프로젝트 매니저)은 별도 활동지가 없어요
   const box = h('div'), ovBox = h('div');
   const savedRT = JSON.parse(JSON.stringify(a.team.roleTasks || {}));     // 마지막으로 저장된 문항(역할별 저장·"저장 전" 표시 기준)
   const sameRT = id => JSON.stringify(cfg.roleTasks[id] || { tasks: [], quiz: [] }) === JSON.stringify(savedRT[id] || { tasks: [], quiz: [] });
   // 생성된 문항 한눈에 보기: 역할별 문항 수·상태, 펼치면 문항 전체, 학생 화면 미리보기
   function drawOverview() {
-    const rows = cfg.roles.map(r => {
+    const rows = sheetRoles().map(r => {
       const rt = cfg.roleTasks[r.id] || { tasks: [], quiz: [] };
       const st = !rt.tasks.length ? badge('⚠ 프로젝트 과제 없음', 'bad') : !sameRT(r.id) ? badge('✎ 수정됨 · 저장 전', 'warn') : badge('✔ 저장됨', 'ok');
       return h('details', { class: 'card', style: { marginBottom: '6px', padding: '8px 12px' } },
@@ -221,7 +222,7 @@ async function tTasks(a, aid, redraw) {
         h('div', { style: { margin: '8px 0' } }, h('b', null, '📝 학생이 수행할 프로젝트 과제'), rt.tasks.length ? h('ol', null, rt.tasks.map(t => h('li', null, t.prompt || h('span', { class: 'muted' }, '(빈 문항)'), t.hint ? h('div', { class: 'muted small' }, '산출물·작성 방법: ' + t.hint) : null))) : h('p', { class: 'muted small' }, '아직 없어요. 아래에서 AI로 만들거나 직접 추가하세요.'),
           h('button', { class: 'btn sm', onclick: () => { const el = document.getElementById('rolecard-' + r.id); el && el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '✏️ 이 역할 문항 고치러 가기')));
     });
-    const none = cfg.roles.filter(r => !(cfg.roleTasks[r.id] || { tasks: [] }).tasks.length).length;
+    const none = sheetRoles().filter(r => !(cfg.roleTasks[r.id] || { tasks: [] }).tasks.length).length;
     mount(ovBox, h('div', { class: 'card', style: { marginBottom: '14px' } }, h('div', { class: 'row sp' }, h('h3', null, '📋 생성된 프로젝트 과제 한눈에 보기'),
       h('button', { class: 'btn', onclick: previewStudent }, '👀 학생이 보는 활동지 미리보기')),
       none ? h('div', { class: 'note bad' }, '⚠ 프로젝트 과제가 없는 역할이 ' + none + '개예요. 과제가 없으면 학생의 해당 활동지 페이지가 비어 있어요. 아래에서 만들어 주세요.') : h('div', { class: 'note ok' }, '✔ 모든 역할에 프로젝트 과제가 있어요.'),
@@ -231,7 +232,7 @@ async function tTasks(a, aid, redraw) {
     modal({ title: '👀 학생이 보는 활동지 미리보기', wide: true, actions: [{ label: '닫기', kind: 'primary', value: true }], body: [
       h('p', { class: 'muted small' }, '역할 담당 학생에게 보이는 모습이에요(저장 전 수정 내용도 반영돼요). 역할 담당이 아닌 학생은 읽기만 해요.'),
       h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, '📝 프로젝트 기획 (모든 팀원)'), cfg.planFields.map(f => h('div', { class: 'q' }, h('div', null, f.label), h('div', { class: 'muted small' }, f.hint || '')))),
-      cfg.roles.map(r => { const rt = cfg.roleTasks[r.id] || { tasks: [] }; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 활동지'), rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + t.prompt), h('textarea', { rows: 2, disabled: true, placeholder: t.hint || '' }))) : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.')); })] });
+      sheetRoles().map(r => { const rt = cfg.roleTasks[r.id] || { tasks: [] }; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 활동지'), rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + t.prompt), h('textarea', { rows: 2, disabled: true, placeholder: t.hint || '' }))) : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.')); })] });
   }
   // 캡처·그림 같은 파일을 문항 바로 아래에 올려야 하는 문항인지(교사가 고르지 않았으면 문구로 짐작)
   const attachGuess = t => t.attach != null ? !!t.attach : /캡처|캡쳐|스크린샷|화면|그래프|그림|사진|첨부/.test((t.prompt || '') + (t.hint || ''));
@@ -256,13 +257,14 @@ async function tTasks(a, aid, redraw) {
     mount(box,
       h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, '기획 페이지 칸 (모든 팀원이 함께 작성)'), cfg.planFields.map((f, i) => h('div', { class: 'row', style: { marginBottom: '6px' } }, h('input', { class: 'input grow', value: f.label, onInput: e => f.label = e.target.value }), h('input', { class: 'input grow', value: f.hint, placeholder: '힌트', onInput: e => f.hint = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { cfg.planFields.splice(i, 1); drawEditor(); } }, '✕'))), h('button', { class: 'btn sm', onclick: () => { cfg.planFields.push({ id: 'pf' + Math.random().toString(36).slice(2, 5), label: '새 칸', hint: '' }); drawEditor(); } }, '+ 칸 추가')),
       h('div', { class: 'card', style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('div', null, h('b', null, '🧐 조장 점검 칸'), h('div', { class: 'muted small' }, '조장이 팀원이 한 내용(코랩 실행 결과 등)을 점검하는 칸이에요. 켜 두면 조장이 아닌 역할의 활동지 끝에 [점검 결과 선택·오류와 수정 내용·(링크 칸이 있으면) 수정 후 링크]가 자동으로 붙어요. 아래에서 직접 만든 조장 점검 칸이 있는 역할에는 붙지 않아요.')), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.leaderCheck !== false, onchange: async e => { try { cfg.leaderCheck = e.target.checked; await saveTeam(aid, { leaderCheck: cfg.leaderCheck }); toast(cfg.leaderCheck ? '조장 점검 칸을 켰어요' : '조장 점검 칸을 껐어요', 'ok'); } catch (er) { toast(er.message, 'bad'); } } }), ' 자동 추가'))),
-      cfg.roles.map(r => {
+      h('div', { class: 'note', style: { marginBottom: '10px' } }, '조장(프로젝트 매니저)은 별도 활동지가 없어요. 조장은 기획 페이지와 팀원 활동지 점검(조장 점검 칸)·제출을 맡아요. 조장 역할의 이해도 문항은 🧪 이해도 문항 탭에서 만들어요.'),
+      sheetRoles().map(r => {
         const rt = cfg.roleTasks[r.id] = cfg.roleTasks[r.id] || { tasks: [], quiz: [] };
         // 문항 순서 바꾸기(▲▼)와 다른 역할로 옮기기
         const moveCtl = (arr, i, kind) => [
           h('button', { class: 'btn sm', title: '위로', 'aria-label': '위로', disabled: i === 0, onclick: () => { [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; drawEditor(); } }, '▲'),
           h('button', { class: 'btn sm', title: '아래로', 'aria-label': '아래로', disabled: i === arr.length - 1, onclick: () => { [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]]; drawEditor(); } }, '▼'),
-          cfg.roles.length > 1 ? h('select', { class: 'sm', 'aria-label': '다른 역할로 옮기기', onchange: e => { const to = e.target.value; if (!to) return; const [x] = arr.splice(i, 1); (cfg.roleTasks[to] = cfg.roleTasks[to] || { tasks: [], quiz: [] })[kind].push(x); drawEditor(); } }, h('option', { value: '' }, '역할 이동…'), cfg.roles.filter(x => x.id !== r.id).map(x => h('option', { value: x.id }, x.name))) : null];
+          sheetRoles().length > 1 ? h('select', { class: 'sm', 'aria-label': '다른 역할로 옮기기', onchange: e => { const to = e.target.value; if (!to) return; const [x] = arr.splice(i, 1); (cfg.roleTasks[to] = cfg.roleTasks[to] || { tasks: [], quiz: [] })[kind].push(x); drawEditor(); } }, h('option', { value: '' }, '역할 이동…'), sheetRoles().filter(x => x.id !== r.id).map(x => h('option', { value: x.id }, x.name))) : null];
         return h('div', { class: 'card', id: 'rolecard-' + r.id, style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('h3', null, r.name, r.leader ? ' ' : '', r.leader ? badge('조장', 'warn') : null, ' ', sameRT(r.id) ? badge('저장됨', 'ok') : badge('✎ 수정됨 · 저장 전', 'warn')), h('div', { class: 'row' }, h('button', { class: 'btn sm primary', title: '이 역할의 문항만 저장해요(다른 역할의 저장 전 수정은 그대로 남아요)', onclick: () => saveRole(r.id) }, '💾 이 역할 과제 저장'), h('button', { class: 'btn sm', title: '저장하지 않은 수정을 버리고 마지막 저장 상태로 돌아가요', disabled: sameRT(r.id), onclick: () => { cfg.roleTasks[r.id] = JSON.parse(JSON.stringify(savedRT[r.id] || { tasks: [], quiz: [] })); drawEditor(); } }, '↩ 되돌리기'))),
           h('details', { open: true, class: 'note', style: { margin: '6px 0 10px' } }, h('summary', null, h('b', null, '🧑‍🏫 이 역할 가이드 (교사용)')), r.tguide ? h('pre', { class: 'small', style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: '4px 0' } }, r.tguide) : h('p', { class: 'muted small' }, '교사용 가이드가 아직 없어요. [팀·역할] 탭에서 ✨ 안내 쓰기를 눌러 만들 수 있어요.'), h('div', { class: 'small muted' }, '학생에게 보이는 안내: ', r.guide ? r.guide.replace(/\n/g, ' ').slice(0, 140) + (r.guide.length > 140 ? '…' : '') : '(없음)')),
           h('b', null, '📝 프로젝트 과제 (이 역할 담당 학생이 수행·작성)'), rt.tasks.map((t, i) => taskRow(rt, t, i, moveCtl)),
@@ -286,7 +288,7 @@ async function tTasks(a, aid, redraw) {
     try {
       const r = await rpc('teamGenerate', { aid, mode: kind, text, kind: 'tasks' });
       if (Object.values(cfg.roleTasks).some(x => x.tasks.length) && !(await confirmBox('현재 프로젝트 과제를 새로 만든 과제로 바꿀까요?\n(이해도 평가 문항은 바뀌지 않아요)', '바꾸기', 'danger'))) return;
-      cfg.roles.forEach(ro => { const rt = cfg.roleTasks[ro.id] = cfg.roleTasks[ro.id] || { tasks: [], quiz: [] }; rt.tasks = ((r.roleTasks[ro.id] || {}).tasks || rt.tasks); });
+      sheetRoles().forEach(ro => { const rt = cfg.roleTasks[ro.id] = cfg.roleTasks[ro.id] || { tasks: [], quiz: [] }; rt.tasks = ((r.roleTasks[ro.id] || {}).tasks || rt.tasks); });
       drawEditor(); toast(r.mock ? '모의 AI로 만들었어요(Claude 키가 있으면 평가계획서 내용을 반영해 더 구체적으로 만들어요). 확인 후 저장하세요.' : '프로젝트 과제를 만들었어요. 확인·수정 후 저장하세요.', 'ok');
     } catch (e) { toast(e.message, 'bad'); }
   }

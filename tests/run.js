@@ -911,14 +911,31 @@ test('팀 프로젝트: 캡처·파일은 문항 바로 아래에 올림(문항�
   await call('assessSave', { assess: { id: aid, team: { roleTasks: before.roleTasks } } }, t.cookie);
 });
 
+test('팀 프로젝트: 조장(프로젝트 매니저)은 별도 활동지가 없고, 조장도 다른 역할 활동지를 점검·수정할 수 있음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
+  const cfg = (await call('assessGet', { aid }, t.cookie)).body.assess.team; const leaderId = cfg.roles.find(r => r.leader).id;
+  const ov = (await call('teamOverview', { aid }, t.cookie)).body;
+  assert.ok(!ov.pages.some(p => p.roleId === leaderId), '조장 역할 활동지 페이지가 없음'); assert.strictEqual(ov.pages.length, 1 + cfg.roles.length - 1, '기획 + 조장 외 역할 수만큼');
+  const tm = ov.teams.find(x => x.members.some(m => (x.roles[m] || []).includes(leaderId)) && x.open && x.status !== 'submitted');
+  const lead = tm.members.find(m => (tm.roles[m] || []).includes(leaderId));
+  const lc = (await call('demoLogin', { role: 's', sid: lead })).cookie;
+  const poll = (await call('tmPoll', { aid }, lc)).body.myTeam; assert.ok(!poll.pages.some(p => p.roleId === leaderId) && !poll.emptyRoles.includes(leaderId), '조장 화면에도 조장 활동지는 없음');
+  const other = poll.pages.find(p => p.roleId && !(tm.roles[lead] || []).includes(p.roleId) && p.fields.some(f => !f.leaderOnly));
+  const f = other.fields.find(x => !x.leaderOnly && x.type === 'text');
+  const sv = await call('tmFieldSave', { aid, page: other.id, field: f.id, value: '조장이 점검하며 고친 내용', baseVer: ((poll.fields[other.id + '.' + f.id] || {}).ver) || 0 }, lc); assert.strictEqual(sv.status, 200, JSON.stringify(sv.body));
+});
+
 test('팀 프로젝트: 프로젝트 과제(활동 문항)와 이해도 문항은 따로 만들고 따로 저장', async () => {
   const t = await call('demoLogin', { role: 't' });
   const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
   const before = (await call('assessGet', { aid }, t.cookie)).body.assess.team; const roles = before.roles;
   // 과제만 생성: 이해도 문항은 만들지 않음
   const gt = await call('teamGenerate', { aid, kind: 'tasks', mode: 'ai' }, t.cookie); assert.strictEqual(gt.status, 200, JSON.stringify(gt.body)); assert.strictEqual(gt.body.kind, 'tasks');
-  for (const r of roles) { const x = gt.body.roleTasks[r.id]; assert.ok(x.tasks.length >= 3, r.name + ' 과제 3개 이상'); assert.strictEqual(x.quiz.length, 0, '과제 생성에는 이해도 문항이 없음'); assert.ok(x.tasks.every(q => q.prompt.length > 10)); }
-  assert.ok(gt.body.roleTasks[roles[0].id].tasks[0].prompt.includes(roles[0].name), '역할 이름이 반영된 구체적인 과제');
+  const sheetRoles = roles.filter(r => !r.leader);   // 조장(프로젝트 매니저)은 별도 활동지가 없음
+  assert.ok(!gt.body.roleTasks[roles.find(r => r.leader).id], '조장 역할에는 프로젝트 과제를 만들지 않음');
+  for (const r of sheetRoles) { const x = gt.body.roleTasks[r.id]; assert.ok(x.tasks.length >= 3, r.name + ' 과제 3개 이상'); assert.strictEqual(x.quiz.length, 0, '과제 생성에는 이해도 문항이 없음'); assert.ok(x.tasks.every(q => q.prompt.length > 10)); }
+  assert.ok(gt.body.roleTasks[sheetRoles[0].id].tasks[0].prompt.includes(sheetRoles[0].name), '역할 이름이 반영된 구체적인 과제');
   // 이해도만 생성: 과제는 만들지 않음
   const gq = await call('teamGenerate', { aid, kind: 'quiz', mode: 'ai' }, t.cookie); assert.strictEqual(gq.status, 200); assert.strictEqual(gq.body.kind, 'quiz');
   for (const r of roles) { const x = gq.body.roleTasks[r.id]; assert.strictEqual(x.tasks.length, 0, '이해도 생성에는 과제가 없음'); assert.ok(x.quiz.length >= 3 && x.quiz.every(q => q.points > 0 && q.answerKey)); }

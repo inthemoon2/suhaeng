@@ -5,6 +5,7 @@ import { getUser } from './main.js';
 import { recCard } from './recorder.js';
 
 export async function teamView(root, aid, pageId) {
+  root.classList.add('wide');   // 팀 화면은 넓게 써서 메뉴가 한 줄에 보이게
   let pending = null, ready = false, applyFresh = () => { };
   let st = await rpcSWR('tmPoll', { aid }, n => { if (ready) applyFresh(n); else pending = n; });   // 이전 결과를 바로 보여 주고 뒤에서 새로 고침
   const me = getUser().sid;
@@ -119,7 +120,6 @@ export async function teamView(root, aid, pageId) {
   async function workspace() {
     const t = st.myTeam;
     const tabs = [['plan', '📝 기획'], ...t.pages.filter(p => !p.open).map(p => [p.id, (myRoles().includes(p.roleId) ? '✏️ ' : '') + p.title.replace(' 활동지', '')])];
-    if (t.iAmLeader) tabs.push(['review', '🧐 조장 점검']);
     tabs.push(['report', '📘 보고서·제출']);
     if (t.status === 'submitted') tabs.push(['peer', '⭐ 동료평가'], ['pres', '🎤 발표 피드백']);
     tabs.push(['quiz', '🧠 이해도 평가'], ['result', '🏁 결과']);
@@ -128,7 +128,6 @@ export async function teamView(root, aid, pageId) {
     const body = h('div', { class: 'card' }, loadingEl());
     const out = h('div', null,
       h('div', { class: 'row', style: { marginBottom: '8px' } }, h('span', { class: 'muted small' }, '팀원:'), t.members.map(m => h('span', { class: 'member' + (m === me ? ' me' : '') }, m + ' · ' + ((t.roles[m] || []).map(roleName).join('·') || '역할 없음')))),
-      st.cfg.sessions.length ? h('div', { class: 'row small muted' }, '차시:', st.cfg.sessions.map(s => badge(s.n + '. ' + s.title))) : null,
       h('div', { class: 'page-tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', { class: 'page-tab' + (id === cur ? ' on' : ''), role: 'tab', onclick: () => { location.hash = '#/team/' + aid + '/' + id; } }, label))),
       inRolePhase() ? h('div', { class: 'note ok' }, '🎉 우리 팀 모두가 역할을 정했어요! 프로젝트 기획 페이지가 열렸어요. 역할을 바꾸고 싶으면 [🎭 역할 확인·변경] 탭에서 바꿀 수 있어요.') : null,
       t.emptyRoles && t.emptyRoles.length ? h('div', { class: 'note warn' }, '⚠ 아직 프로젝트 과제가 준비되지 않은 역할이 있어요(' + t.emptyRoles.map(roleName).join(', ') + '). 선생님이 문항을 만들면 해당 활동지에 나타나요.') : null,
@@ -137,7 +136,6 @@ export async function teamView(root, aid, pageId) {
     (async () => {
       try {
         if (cur === 'roles') mount(body, rolesStep());
-        else if (cur === 'review') mount(body, reviewTab());
         else if (cur === 'report') mount(body, await reportTab());
         else if (cur === 'peer') mount(body, await peerTab());
         else if (cur === 'pres') mount(body, await presTab());
@@ -251,21 +249,6 @@ export async function teamView(root, aid, pageId) {
       try { const r = await uploadFile(f, { kind: 'teamfile', aid, team: st.myTeam.id }); await rpc('tmAttach', { aid, page: p.id, fileId: r.id }); toast('파일을 붙였어요 📎', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); }
     } });
     return h('div', { class: 'field' }, h('label', { class: 'lbl' }, '결과 파일·그림 (이미지는 보고서에 그림 그대로 들어가요)'), inp, list);
-  }
-
-  // ── 조장 점검 ──
-  function reviewTab() {
-    const t = st.myTeam;
-    return h('div', null, h('h2', null, '🧐 조장 점검'), h('p', { class: 'muted' }, '팀원의 활동지와 결과 파일에 오류가 없는지 확인하고, 고칠 부분은 해당 페이지에서 직접 고칠 수 있어요. 차시마다 점검 결과를 남겨 주세요.'),
-      t.pages.map(p => {
-        const filled = p.fields.filter(f => ((t.fields[p.id + '.' + f.id] || {}).v || '').trim()).length;
-        const rv = t.review[p.id] || {};
-        const note = h('input', { class: 'input', placeholder: '점검 메모(오류, 보완 요청 등)', value: rv.note || '' });
-        const sess = h('select', null, h('option', { value: 0 }, '차시 선택'), st.cfg.sessions.map(s => h('option', { value: s.n, selected: rv.session === s.n }, s.n + '. ' + s.title)));
-        const ok = h('input', { type: 'checkbox', checked: !!rv.ok });
-        return h('div', { class: 'card', style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('b', null, p.title), h('span', { class: 'row' }, badge(filled + '/' + p.fields.length + ' 작성'), badge(((t.pageFiles || {})[p.id] || []).length + '개 파일'), rv.ok ? badge('점검 완료', 'ok') : badge('미점검'), h('a', { class: 'btn sm', href: '#/team/' + aid + '/' + p.id }, '열어서 고치기'))),
-          h('div', { class: 'row', style: { marginTop: '8px' } }, h('label', { class: 'chk' }, ok, '오류 없음/수정 완료'), sess, h('span', { class: 'grow' }, note), h('button', { class: 'btn sm primary', onclick: async () => { try { await rpc('tmReview', { aid, page: p.id, ok: ok.checked, note: note.value, session: Number(sess.value) }); toast('점검 기록을 남겼어요', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, '기록')));
-      }));
   }
 
   // ── 보고서 / 제출 ──
