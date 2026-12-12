@@ -1,6 +1,8 @@
 import { h, mount, toast, badge, loadingEl, download, csv, fmtDate, classBar, curCls, inCls } from './ui.js';
 import { rpc } from './api.js';
 
+const TYPE_ICON = { solve: '✏️', report_ai: '🤖', team: '👥' };
+
 export async function finalView(root) {
   const { board, setuk, actlog, wish } = await rpc('finalOverview');
   const AS = board.assessments;
@@ -24,20 +26,18 @@ export async function finalView(root) {
         h('td', { class: 'small' }, wish[sid] ? badge(wish[sid].aids.length + '개 선택', 'info') : h('span', { class: 'muted' }, '미선택')),
         h('td', null, s ? badge('초안 ' + s.n + '건', 'ok') : badge('없음')));
     }))));
-  // ── 평가 기준(영역)별 점수표 ──
-  let dsel = AS[0] ? AS[0].id : null;
+  // ── 평가 기준(영역)별 점수표: 모든 수행평가의 평가 기준을 한 화면에 차례로 보여 줘요 ──
   const detailBox = h('div');
   const fmt = v => v == null ? '-' : v;
-  function drawDetail() {
-    const a = AS.find(x => x.id === dsel); if (!a) return mount(detailBox, h('p', { class: 'muted' }, '수행평가가 없어요.'));
+  function critSection(a) {
     const d = board.detail[a.id], cols = d.columns, isTeam = a.type === 'team';
     const groups = []; cols.forEach(c => { const g = groups[groups.length - 1]; if (g && g.name === c.group) g.n++; else groups.push({ name: c.group, n: 1 }); });
     const have = students().filter(sid => d.rows[sid]);
     const avg = key => { const v = have.map(sid => d.rows[sid].vals[key]).filter(x => x != null); return v.length ? Math.round(v.reduce((x, y) => x + y, 0) / v.length * 10) / 10 : null; };
     const maxSum = cols.reduce((n, c) => n + (c.key === 'quiz' || c.key === 'process' ? 0 : (c.max || 0)), 0);   // 이해도 점검·과정 평가는 합계에 넣지 않고 별도 차감
-    mount(detailBox,
-      h('div', { class: 'row', style: { margin: '8px 0' } }, AS.map(x => h('button', { class: 'btn sm' + (x.id === dsel ? ' primary' : ''), onclick: () => { dsel = x.id; drawDetail(); } }, x.title + ' (' + x.weight + '%)')),
-        h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: () => download(a.title + '_평가기준별점수.csv', csv([['학번', ...cols.map(c => c.group + ' ' + c.label + (c.max != null ? '(' + c.max + ')' : '')), ...(isTeam ? [] : ['감점']), '합계(100점)'], ...students().map(sid => { const r = d.rows[sid]; return [sid, ...cols.map(c => r && r.vals[c.key] != null ? r.vals[c.key] : ''), ...(isTeam ? [] : [r ? r.deduct : '']), r && r.final != null ? r.final : '']; })])) }, 'CSV')),
+    return h('div', { class: 'card', style: { margin: '12px 0' } },
+      h('div', { class: 'row' }, h('h3', { style: { margin: 0 } }, TYPE_ICON[a.type] + ' ' + a.title), badge('만점 ' + a.points + '점'), badge('학기 반영 ' + a.weight + '%', 'info')),
+      cols.length ? h('p', { class: 'small muted' }, '평가 기준: ' + cols.map(c => (String(c.label).startsWith(c.group) ? c.label : c.group + ' ' + c.label) + (c.max != null ? '(' + c.max + ')' : '(±)')).join(' · ')) : null,
       h('p', { class: 'small muted' }, '점수는 이 수행평가의 ' + a.points + '점 만점 기준으로 환산한 값이에요. 열 머리글의 숫자는 그 기준의 배점(' + (isTeam ? '교사 보정은 ±로 더하고 뺌' : '기준 배점의 합 ' + Math.round(maxSum * 10) / 10 + '점, 감점은 이탈 차감') + ')이에요. 교사가 고친 점수가 반영돼 있어요.'),
       cols.length ? h('div', { class: 'tbl-wrap' }, h('table', { class: 'crit-table' },
         h('thead', null,
@@ -50,19 +50,20 @@ export async function finalView(root) {
             isTeam ? null : h('td', { class: 'num' + (r && r.deduct ? ' bad' : ' muted') }, r ? (r.deduct ? '−' + r.deduct : '0') : '-'),
             h('td', { class: 'num' }, r && r.final != null ? h('b', null, r.final) : '-'));
         })),
-        h('tfoot', null, h('tr', null, h('td', null, h('b', null, '평균')), cols.map(c => h('td', { class: 'num', style: { borderLeft: '1px solid var(--line)' } }, fmt(avg(c.key)))), isTeam ? null : h('td', null), h('td', null)))))
+        h('tfoot', null, h('tr', null, h('td', null, h('b', null, '평균')), cols.map(c => h('td', { class: 'num', style: { borderLeft: '1px solid var(--line)' } }, fmt(avg(c.key)))), isTeam ? null : h('td', null), h('td', null))))) 
         : h('p', { class: 'muted' }, '이 수행평가에는 아직 평가 기준(문항)이 없어요.'));
   }
+  function drawDetail() { mount(detailBox, AS.length ? AS.map(critSection) : h('p', { class: 'muted' }, '수행평가가 없어요.')); }
   const clsBar = classBar(board.students, () => { sel = students()[0] || null; mount(tableBox, buildTable()); drawDetail(); mountDetail(); });
   mount(tableBox, buildTable());
   drawDetail();
   mount(root,
     h('div', { class: 'row sp' }, h('div', null, h('h1', null, '🏆 전체 성적 · 세특'), h('p', { class: 'muted' }, '한 학기 수행평가 점수를 한곳에 모으고, 활동 기록으로 세특 초안을 만들어요. (✎ = 교사가 조정한 점수 포함)')),
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => download('학기_전체성적.csv', csv([['학번', ...AS.map(a => a.title + '(100점, 반영 ' + a.weight + '%)'), '학기 환산(100점)'], ...students().map(sid => [sid, ...AS.map(a => { const c = board.cells[sid][a.id]; return c && c.score != null ? c.score : ''; }), board.total[sid] ? board.total[sid].weighted : ''])])) }, 'CSV 내려받기'), h('button', { class: 'btn', onclick: () => window.print() }, '인쇄'))),
+      h('div', { class: 'row' }, h('button', { class: 'btn', title: '학번별 수행평가 점수(각 100점 만점)만 담은 파일이에요. 나이스에 옮겨 적기 좋아요.', onclick: () => download('수행평가_점수.csv', csv([['학번', ...AS.map(a => a.title + '(' + a.points + '점)')], ...students().map(sid => [sid, ...AS.map(a => { const c = board.cells[sid][a.id]; return c && c.score != null ? c.score : ''; })])])) }, 'CSV 내려받기 (수행평가별 점수)'), h('button', { class: 'btn', onclick: () => window.print() }, '인쇄'))),
     board.weightSum === 100 ? h('p', { class: 'small ok' }, '✔ 반영 비율 합계 100%: 각 수행평가(100점 만점)를 비율대로 합쳐 학기 100점으로 환산해요.') : h('p', { class: 'bad' }, '⚠ 반영 비율의 합이 ' + board.weightSum + '%예요. 합이 100이 되도록 각 수행평가 설정에서 비율을 맞춰 주세요. (현재 환산 점수는 100점을 넘거나 모자랄 수 있어요)'),
     clsBar,
     h('h2', null, '📋 수행평가별 전체 점수'), tableBox,
-    h('h2', { style: { marginTop: '24px' } }, '📊 평가 기준별 점수'), h('p', { class: 'muted' }, '수행평가를 고르면 문항·평가 영역별로 학생이 받은 점수를 볼 수 있어요.'), detailBox,
+    h('h2', { style: { marginTop: '24px' } }, '📊 수행평가별 평가 기준과 점수'), h('p', { class: 'muted' }, '모든 수행평가의 평가 기준과 학생별 기준 점수를 한 번에 볼 수 있어요. (CSV에는 수행평가별 전체 점수만 담겨요)'), detailBox,
     h('h2', { style: { marginTop: '24px' } }, '📝 세특 활용 내용'), h('p', { class: 'muted' }, '학생의 요구에 맞게 수행평가를 골라 세특 초안을 만들어요. 초안은 반드시 교사가 읽고 고쳐 쓰세요.'),
     detail);
 
