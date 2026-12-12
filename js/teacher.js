@@ -90,29 +90,37 @@ export async function rosterView(root) {
       issuedBox.scrollIntoView({ behavior: 'smooth' });
     }
     const listBox = h('div');
+    const picked = new Set();   // 체크한 학생(다시 그려도 유지)
+    async function resetMany(sidsAll, what) {   // 비밀번호 재발급(30명씩 나눠서)
+      if (!sidsAll.length) return toast('재발급할 학생을 먼저 체크해 주세요.', 'bad');
+      if (!(await confirmBox(what + ' ' + sidsAll.length + '명의 비밀번호를 초기 비밀번호로 되돌릴까요?\n학생이 이미 바꾼 비밀번호도 사라지고, 다음 로그인 때 다시 바꾸게 돼요.', '재발급', 'danger'))) return;
+      const all = []; let done = 0;
+      try {
+        for (let i = 0; i < sidsAll.length; i += 30) {
+          toast('비밀번호를 다시 만드는 중… ' + done + ' / ' + sidsAll.length);
+          const r = await rpc('pinResetMany', { sids: sidsAll.slice(i, i + 30) }); all.push(...r.issued); done += r.issued.length;
+        }
+        lastIssued = [...lastIssued.filter(x => !all.some(y => y.sid === x.sid)), ...all];
+        const fresh = await rpc('rosterList', {}); students.splice(0, students.length, ...fresh.students); picked.clear(); drawList(); showIssued(lastIssued);
+        toast(all.length + '명의 비밀번호를 다시 만들었어요', 'ok');
+      } catch (e) { toast('중간에 멈췄어요(' + done + '명 완료): ' + e.message, 'bad', 8000); }
+    }
     const drawList = () => {
       const cur = curCls(students.map(x => x.sid)), shown = students.filter(x => inCls(x.sid, cur));
+      const shownPicked = shown.filter(x => picked.has(x.sid)).length;
+      const allBox = h('input', { type: 'checkbox', 'aria-label': '보이는 학생 모두 선택', checked: shown.length > 0 && shownPicked === shown.length, onchange: e => { shown.forEach(x => e.target.checked ? picked.add(x.sid) : picked.delete(x.sid)); drawList(); } });
       mount(listBox,
       h('h2', { style: { marginTop: '24px' } }, '등록된 학생 (' + (shown.length === students.length ? students.length + '명' : shown.length + ' / 전체 ' + students.length + '명') + ')'),
       students.length ? classBar(students.map(s => s.sid), () => drawList()) : null,
-      students.length ? h('div', { class: 'row', style: { margin: '8px 0' } },
-        h('button', { class: 'btn', title: '로그인이 안 되는 학생이 많을 때 한꺼번에 초기 비밀번호로 되돌려요', onclick: async () => {
-          if (!shown.length) return;
-          if (!(await confirmBox('지금 보이는 ' + shown.length + '명의 비밀번호를 모두 초기 비밀번호로 되돌릴까요?\n학생이 이미 바꾼 비밀번호도 사라지고, 다음 로그인 때 다시 바꾸게 돼요.', '모두 재발급', 'danger'))) return;
-          const all = []; let done = 0; const sidsAll = shown.map(x => x.sid);
-          try {
-            for (let i = 0; i < sidsAll.length; i += 30) {
-              toast('비밀번호를 다시 만드는 중… ' + done + ' / ' + sidsAll.length);
-              const r = await rpc('pinResetMany', { sids: sidsAll.slice(i, i + 30) }); all.push(...r.issued); done += r.issued.length;
-            }
-            lastIssued = [...lastIssued.filter(x => !all.some(y => y.sid === x.sid)), ...all];
-            const fresh = await rpc('rosterList', {}); students.splice(0, students.length, ...fresh.students); drawList(); showIssued(lastIssued);
-            toast(all.length + '명의 비밀번호를 다시 만들었어요', 'ok');
-          } catch (e) { toast('중간에 멈췄어요(' + done + '명 완료): ' + e.message, 'bad', 8000); }
-        } }, '🔑 보이는 학생 전체 비밀번호 재발급'),
+      students.length ? h('div', { class: 'row', style: { margin: '8px 0', flexWrap: 'wrap' } },
+        h('button', { class: 'btn primary', disabled: !picked.size, title: '체크한 학생만 초기 비밀번호로 되돌려요', onclick: () => resetMany([...picked], '체크한') }, '🔑 선택한 학생 비밀번호 재발급 (' + picked.size + '명)'),
+        h('button', { class: 'btn', title: '로그인이 안 되는 학생이 많을 때 한꺼번에 초기 비밀번호로 되돌려요', onclick: () => resetMany(shown.map(x => x.sid), '지금 보이는') }, '🔑 보이는 학생 전체 비밀번호 재발급'),
+        picked.size ? h('button', { class: 'btn sm', onclick: () => { picked.clear(); drawList(); } }, '선택 해제') : null,
         h('span', { class: 'muted small' }, '환경변수 INITIAL_PIN이 설정돼 있으면 모두 그 값(예: test)으로 돼요.')) : null,
-      students.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '반', '비밀번호 상태', ''].map(x => h('th', null, x)))),
-        h('tbody', null, shown.map(s => h('tr', null, h('td', null, s.sid), h('td', null, s.label), h('td', null, s.mustChange ? badge('초기 상태', 'warn') : badge('변경 완료', 'ok')), h('td', null,
+      students.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { style: { width: '36px' } }, allBox), ...['학번', '반', '비밀번호 상태', ''].map(x => h('th', null, x)))),
+        h('tbody', null, shown.map(s => h('tr', picked.has(s.sid) ? { style: { background: 'var(--soft, #f4f9f6)' } } : null,
+          h('td', null, h('input', { type: 'checkbox', 'aria-label': s.sid + ' 선택', checked: picked.has(s.sid), onchange: e => { e.target.checked ? picked.add(s.sid) : picked.delete(s.sid); drawList(); } })),
+          h('td', null, s.sid), h('td', null, s.label), h('td', null, s.mustChange ? badge('초기 상태', 'warn') : badge('변경 완료', 'ok')), h('td', null,
           h('button', { class: 'btn sm', onclick: async () => { try { const r = await rpc('pinReset', { sid: s.sid }); await modal({ title: '새 비밀번호', body: [h('p', null, s.sid + ' 학생의 새 비밀번호예요. 지금만 볼 수 있어요.'), h('p', { style: { fontFamily: 'monospace', fontSize: '1.6rem' } }, r.pin)] }); draw(); } catch (e) { toast(e.message, 'bad'); } } }, '비번 재발급'), ' ',
           h('button', { class: 'btn sm danger', onclick: async () => { if (await confirmBox(s.sid + ' 학생을 명단에서 지울까요? (제출 기록은 남아 있어요)', '지우기', 'danger')) { await rpc('rosterRemove', { sid: s.sid }); draw(); } } }, '삭제'))))))) : h('p', { class: 'muted' }, '아직 없어요.'));
     };

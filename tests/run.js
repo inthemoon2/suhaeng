@@ -580,7 +580,27 @@ test('테스트 모드: 켜진 평가에서만 시간 정지·재개(마감이 �
   assert.ok(p2.body.deadline >= v0.deadline + 1000, '멈춘 시간만큼 마감이 늦춰짐');
   const again = await call('attemptPause', { aid: ai.id, on: false }, s.cookie); assert.strictEqual(again.body.deadline, p2.body.deadline, '재개를 반복해도 마감이 더 밀리지 않음');
   const t0 = await call('attemptPause', { aid: ai.id, on: true }, (await call('demoLogin', { role: 's', sid: '1122' })).cookie); assert.ok(t0.status >= 400, '시작하지 않은 학생은 불가');
+  // 시험 멈추기: 멈춘 동안 교사 모니터의 남은 시간도 그대로, 이어서 하면 재개
+  await call('attemptPause', { aid: ai.id, on: true }, s.cookie);
+  assert.strictEqual((await call('attemptGet', { aid: ai.id }, s.cookie)).body.view.paused, true, '멈춘 상태가 학생 화면에 전달됨');
+  const remain = async () => { const m = (await call('monitorGet', { aid: ai.id }, t.cookie)).body; const rows = m.rows || m.students || []; const r = rows.find(x => x.sid === '1123'); return r ? r.remainSec : undefined; };
+  const r1 = await remain(); await new Promise(r => setTimeout(r, 1300)); const r2 = await remain();
+  if (r1 !== undefined) assert.strictEqual(r1, r2, '멈춘 동안 모니터 남은 시간이 줄지 않음');
+  await call('attemptPause', { aid: ai.id, on: false }, s.cookie);
+  assert.strictEqual((await call('attemptGet', { aid: ai.id }, s.cookie)).body.view.paused, false);
   await call('assessSave', { assess: { id: ai.id, settings: { durationMin: 0, testMode: false } } }, t.cookie);
+});
+
+test('보고서형 활동지 생성: 단계마다 문항 1개(문제 풀이형은 그대로)', async () => {
+  const AIm = require('../lib/ai');
+  const txt = '1. 사회 문제를 정의하세요.\n2. 원인을 분석하세요.\n3. 해결 방안을 제안하세요.\n4. 근거 자료를 정리하세요.\n5. 한계를 서술하세요.';
+  const r = await AIm.genSheet({ text: txt, type: 'report_ai' });
+  assert.ok(r.stages.length >= 5 && r.stages.every(st => st.questions.length === 1), '모든 단계에 문항 1개');
+  assert.ok(r.stages.some(st => st.mode === 'ai') && r.stages.some(st => st.mode === 'noai'), 'AI 허용·금지 단계가 섞임');
+  assert.deepStrictEqual(r.stages.map(st => st.id), r.stages.map((_, i) => 's' + (i + 1)));
+  assert.ok(r.stages.every((st, i) => st.title.startsWith((i + 1) + '단계')), '단계 번호가 이어짐');
+  assert.strictEqual(new Set(r.stages.flatMap(st => st.questions.map(q => q.id))).size, r.stages.length, '문항 id 중복 없음');
+  const sv = await AIm.genSheet({ text: txt, type: 'solve' }); assert.strictEqual(sv.stages.length, 1); assert.ok(sv.stages[0].questions.length >= 3, '문제 풀이형은 한 단계에 여러 문항');
 });
 
 (async () => {

@@ -72,7 +72,9 @@ export async function attemptView(root, aid) {
     }
     if (!view) return;
     guard = createGuard({ report: (type, detail, severity, ms) => rpc('eventLog', { aid, type, detail, severity, ms }).catch(() => { }), onFullscreenLost: () => showFsOverlay() });
-    if (resuming && info.leaveDetect) rpc('eventLog', { aid, type: 'hidden', detail: '재접속(새로고침 또는 다시 열기)', severity: 'violation' }).catch(() => { });
+    const wasStopped = !!(view.testMode && view.paused);   // 테스트 모드에서 일부러 멈췄다가 돌아온 경우는 이탈로 기록하지 않는다
+    if (resuming && info.leaveDetect && !wasStopped) rpc('eventLog', { aid, type: 'hidden', detail: '재접속(새로고침 또는 다시 열기)', severity: 'violation' }).catch(() => { });
+    if (wasStopped) await setPause(false);
     await applyMode();
     beatT = setInterval(() => rpc('beat', { aid, away: guard.away, stage: view.nav.cur }).catch(() => { }), 10000);
     rpc('beat', { aid, away: false, stage: view.nav.cur }).catch(() => { });
@@ -91,6 +93,14 @@ export async function attemptView(root, aid) {
       if (on) pausedAtMs = Date.now() + skew(); else pausedAtMs = 0;
     } catch (e) { pausedAtMs = 0; toast(e.message, 'bad'); }
   }
+  // 테스트 모드: 시험을 멈추고 목록으로 나간다. 답안은 저장하고 시간은 멈춘 채로 두며, [이어서 하기]로 들어오면 멈춘 만큼 마감이 늦춰진다.
+  async function stopExam() {
+    if (!view || !view.testMode) return;
+    try { await flushSave(); await setPause(true); } catch (e) { /* 저장 실패해도 나갈 수 있게 */ }
+    const ov = document.getElementById('fs-ov'); if (ov) ov.remove();
+    toast('시험을 멈췄어요. 목록에서 [이어서 하기]로 계속할 수 있어요.', 'ok');
+    location.hash = '#/';
+  }
   function showFsOverlay() {
     if (document.getElementById('fs-ov')) return;
     const close = async () => { ov.remove(); if (view && view.testMode) await setPause(false); };
@@ -99,7 +109,8 @@ export async function attemptView(root, aid) {
       view && view.testMode ? h('p', { class: 'small muted' }, '🧪 테스트 모드: 이 창이 떠 있는 동안 시간이 멈춰 있어요.') : null,
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', onclick: async () => { await guard.refullscreen(); await close(); } }, '전체화면으로 돌아가기'),
-        view && view.testMode ? h('button', { class: 'btn', onclick: close }, '취소 (테스트)') : null)));
+        view && view.testMode ? h('button', { class: 'btn', onclick: close }, '취소 (테스트)') : null,
+        view && view.testMode ? h('button', { class: 'btn danger', title: '시험을 잠시 멈추고 목록으로 나가요. 작성한 내용은 저장되고 시간은 멈춰 있어요. 목록에서 [이어서 하기]로 다시 들어오세요.', onclick: stopExam }, '⏸ 시험 멈추기 (테스트)') : null)));
     document.body.append(ov);
     if (view && view.testMode) setPause(true);
   }

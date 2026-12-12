@@ -114,6 +114,7 @@ async function editTab(data) {
   function drawStages() {
     mount(stagesBox, a.stages.map((s, si) => stageCard(s, si)), h('div', { class: 'row' },
       h('button', { class: 'btn', onclick: () => { a.stages.push({ id: rid(), title: (a.stages.length + 1) + '단계', mode: 'noai', intro: '', questions: [] }); drawStages(); } }, '+ 단계 추가'),
+      a.stages.some(x => x.questions.length > 1) ? h('button', { class: 'btn', title: '한 단계에 문항이 여러 개 들어 있으면 문항마다 단계 1개로 나눠요', onclick: () => { const n = splitEach(a.stages); toast('문항 ' + n + '개를 각각 한 단계로 나눴어요. 저장하면 반영돼요.', 'ok'); drawStages(); } }, '📑 문항마다 단계 나누기') : null,
       a.type === 'report_ai' ? h('span', { class: 'muted small' }, '💡 "AI 활용" 단계를 넣으면 시작·종료 비밀번호를 정할 수 있어요.') : null));
   }
   let drag = null, sdrag = null, movedId = null;   // 끌고 있는 문항 {s, qi} / 끌고 있는 단계 번호 / 방금 옮긴 문항 id
@@ -212,6 +213,17 @@ async function editTab(data) {
     return { text: parts.join('\n\n').slice(0, 30000), pdfs: [], hasPdf, skipped: [] };
   }
   // 구글 설문지처럼 단계(구간) 나누기·문항 옮기기. stages 배열을 직접 바꾼다.
+  // 문항이 둘 이상 들어 있는 단계를 "문항 1개 = 단계 1개"로 나눈다(모드·안내는 따라가고, 첫 조각이 원래 단계 id를 유지해 비밀번호도 그대로).
+  function splitEach(stages) {
+    const out = []; let n = 0;
+    stages.forEach(st => {
+      if (st.questions.length <= 1) { out.push(st); return; }
+      const base = String(st.title || '').replace(/^\s*\d+\s*단계\s*[·\-:]?\s*/, '') || '단계';
+      st.questions.forEach((q, j) => { n++; out.push({ id: j === 0 ? st.id : rid(), title: '0단계 · ' + base + ' (' + (j + 1) + '/' + st.questions.length + ')', mode: st.mode, intro: j === 0 || st.mode === 'ai' ? st.intro : '', questions: [q] }); });
+    });
+    stages.splice(0, stages.length, ...out); stages.forEach((s, i) => { s.title = s.title.replace(/^\d+단계/, (i + 1) + '단계'); });
+    return n;
+  }
   function newStage(stages, mode = 'noai') { return { id: rid(), title: (stages.length + 1) + '단계', mode, intro: '', questions: [] }; }
   function splitAt(stages, si, qi) {   // qi번째 문항부터 새 단계로
     const ns = newStage(stages); ns.questions = stages[si].questions.splice(qi);
@@ -305,7 +317,8 @@ async function editTab(data) {
               sheet.stages.length > 1 ? h('button', { class: 'btn sm danger', title: '이 단계를 없애고 문항은 앞 단계로 합쳐요', onclick: () => { delStage(sheet.stages, si); draw(); } }, '단계 삭제') : null)),
           st.mode === 'ai' ? h('p', { class: 'small', style: { color: 'var(--c2)' } }, '🤖 이 구간에서는 이탈 감지가 꺼지고, 시작·종료 비밀번호는 적용 후 편집기에서 정해요.') : null,
           st.intro ? h('p', { class: 'muted small' }, st.intro) : null, st.questions.length ? st.questions.map((q, qi) => qItem(st, q, qi, si)) : h('p', { class: 'muted small' }, '문항이 없어요. 다른 단계의 문항에서 이 단계로 옮겨 오세요.'))),
-        h('button', { class: 'btn', onclick: () => { sheet.stages.push(newStage(sheet.stages)); draw(); } }, '+ 단계 추가 (구글 설문지의 구간처럼)'));
+        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { sheet.stages.push(newStage(sheet.stages)); draw(); } }, '+ 단계 추가 (구글 설문지의 구간처럼)'),
+          sheet.stages.some(x => x.questions.length > 1) ? h('button', { class: 'btn', onclick: () => { const n = splitEach(sheet.stages); toast('문항 ' + n + '개를 각각 한 단계로 나눴어요.', 'ok'); draw(); } }, '📑 문항마다 단계 나누기') : null));
     }
     draw();
     const r = await modal({ title: '👀 활동지 미리보기', body: box, wide: true, dismissable: false, actions: [{ label: '버리기', value: null }, { label: '이 활동지로 적용', kind: 'primary', value: 'apply' }] });

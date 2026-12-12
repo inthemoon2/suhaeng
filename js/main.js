@@ -51,7 +51,8 @@ async function loginView() {
     form)));
 }
 async function forcePinChange() {
-  const o = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' }), n = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+  // 비밀번호를 바꿀 때는 입력하는 글자가 그대로 보이게 한다(오타 방지). 로그인 칸은 기존대로 가린다.
+  const o = h('input', { class: 'input', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }), n = h('input', { class: 'input', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const err = h('p', { class: 'bad small' });
   await modal({
     title: '🔑 새 비밀번호를 정해요', dismissable: false, body: [h('p', { class: 'muted' }, '처음 로그인했어요. 나만 아는 비밀번호로 바꿔 주세요. (6자 이상, 영문+숫자)'), h('label', { class: 'lbl' }, '지금 비밀번호'), o, h('label', { class: 'lbl' }, '새 비밀번호'), n, err],
