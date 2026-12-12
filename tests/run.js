@@ -591,16 +591,43 @@ test('테스트 모드: 켜진 평가에서만 시간 정지·재개(마감이 �
   await call('assessSave', { assess: { id: ai.id, settings: { durationMin: 0, testMode: false } } }, t.cookie);
 });
 
-test('보고서형 활동지 생성: 단계마다 문항 1개(문제 풀이형은 그대로)', async () => {
+test('보고서형 활동지 생성: 단계 안에 여러 문항이 별도 항목으로(문제 풀이형은 한 단계)', async () => {
   const AIm = require('../lib/ai');
   const txt = '1. 사회 문제를 정의하세요.\n2. 원인을 분석하세요.\n3. 해결 방안을 제안하세요.\n4. 근거 자료를 정리하세요.\n5. 한계를 서술하세요.';
   const r = await AIm.genSheet({ text: txt, type: 'report_ai' });
-  assert.ok(r.stages.length >= 5 && r.stages.every(st => st.questions.length === 1), '모든 단계에 문항 1개');
+  assert.ok(r.stages.length >= 2 && r.stages.length <= 5, '단계는 몇 개로 나뉨');
+  assert.ok(r.stages.some(st => st.questions.length >= 2), '한 단계 안에 여러 문항이 들어감');
   assert.ok(r.stages.some(st => st.mode === 'ai') && r.stages.some(st => st.mode === 'noai'), 'AI 허용·금지 단계가 섞임');
   assert.deepStrictEqual(r.stages.map(st => st.id), r.stages.map((_, i) => 's' + (i + 1)));
-  assert.ok(r.stages.every((st, i) => st.title.startsWith((i + 1) + '단계')), '단계 번호가 이어짐');
-  assert.strictEqual(new Set(r.stages.flatMap(st => st.questions.map(q => q.id))).size, r.stages.length, '문항 id 중복 없음');
-  const sv = await AIm.genSheet({ text: txt, type: 'solve' }); assert.strictEqual(sv.stages.length, 1); assert.ok(sv.stages[0].questions.length >= 3, '문제 풀이형은 한 단계에 여러 문항');
+  const ids = r.stages.flatMap(st => st.questions.map(q => q.id)); assert.strictEqual(new Set(ids).size, ids.length, '문항 id 중복 없음');
+  assert.ok(ids.length >= 5, '문항이 하나하나 별도 항목');
+  const sv = await AIm.genSheet({ text: txt, type: 'solve' }); assert.strictEqual(sv.stages.length, 1); assert.ok(sv.stages[0].questions.length >= 3);
+});
+
+test('팀명: 학생이 우리 팀 이름을 수정 / 실사용 팀 프로젝트: 설정만 복사해 빈 상태로 시작', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const list = (await call('assessList', {}, t.cookie)).body.assessments.filter(x => x.type === 'team');
+  const aid = list[0].id;
+  const s = await call('demoLogin', { role: 's', sid: '1101' });
+  const r = await call('tmRename', { aid, name: '  푸른 지구 지킴이  ' }, s.cookie); assert.strictEqual(r.status, 200, JSON.stringify(r.body)); assert.strictEqual(r.body.name, '푸른 지구 지킴이');
+  const mine = (await call('tmPoll', { aid }, s.cookie)).body.myTeam; assert.strictEqual(mine.name, '푸른 지구 지킴이');
+  const mate = mine.members.find(m => m !== '1101'); const sm = await call('demoLogin', { role: 's', sid: mate });
+  assert.strictEqual((await call('tmPoll', { aid }, sm.cookie)).body.myTeam.name, '푸른 지구 지킴이', '같은 팀원에게도 보임');
+  assert.ok((await call('tmRename', { aid, name: '   ' }, s.cookie)).status >= 400, '빈 이름 거부');
+  const long = await call('tmRename', { aid, name: '가'.repeat(60) }, s.cookie); assert.ok(long.body.name.length <= 20, '20자로 제한');
+  const other = (await call('tmPoll', { aid }, (await call('demoLogin', { role: 's', sid: '1123' })).cookie)).body.myTeam; assert.ok(!other || other.name !== '푸른 지구 지킴이', '다른 팀 이름은 바뀌지 않음');
+  assert.ok((await call('tmRename', { aid, name: '해킹' }, t.cookie)).status >= 400, '교사 계정은 이 기능을 쓰지 않음');
+  // 복사본
+  const blank = list.find(x => /실사용/.test(x.title)); assert.ok(blank, '실사용 팀 프로젝트가 만들어져 있음'); assert.notStrictEqual(blank.id, aid);
+  const g = (await call('assessGet', { aid: blank.id }, t.cookie)).body; const src = (await call('assessGet', { aid }, t.cookie)).body;
+  assert.strictEqual(g.assess.team.phase, 'profile', '진로 입력 단계부터 시작'); assert.strictEqual(g.assess.status, 'draft');
+  assert.ok(g.assess.team.roles.length >= 3 && g.assess.team.roles.every(r => r.name && r.id), '역할 설정이 복사돼 있음');
+  assert.ok(g.quizAssess && g.quizAssess.parent === blank.id, '이해도 평가도 함께 만들어짐');
+  const ov = (await call('teamOverview', { aid: blank.id }, t.cookie)).body; assert.strictEqual(ov.teams.length, 0, '팀 기록 없음');
+  assert.ok(ov.students.every(x => !x.profile && !x.inTeam), '진로·팀 기록 없음');
+  assert.strictEqual((await call('assessGet', { aid }, t.cookie)).body.assess.team.phase, src.assess.team.phase, '원본은 그대로');
+  const c2 = await call('teamCloneBlank', { aid, title: '두번째 복사' }, t.cookie); assert.strictEqual(c2.status, 200); assert.strictEqual(c2.body.assess.title, '두번째 복사');
+  const g2 = (await call('assessGet', { aid: c2.body.assess.id }, t.cookie)).body.assess.team; assert.deepStrictEqual(g2.roles.map(x => x.name), src.assess.team.roles.map(x => x.name), '지금 설정과 같은 역할이 복사됨'); assert.deepStrictEqual(Object.keys(g2.roleTasks || {}), Object.keys(src.assess.team.roleTasks || {}));
 });
 
 (async () => {

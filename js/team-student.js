@@ -1,4 +1,4 @@
-import { h, mount, toast, modal, confirmBox, loadingEl, badge, ring, confetti, fmtDate, debounce, download } from './ui.js';
+import { h, mount, toast, modal, confirmBox, promptBox, loadingEl, badge, ring, confetti, fmtDate, debounce, download } from './ui.js';
 import { rpc, uploadFile, fileDataUrl, fileBlob } from './api.js';
 import { domToPdf } from './files.js';
 import { getUser } from './main.js';
@@ -13,9 +13,16 @@ export async function teamView(root, aid, pageId) {
 
   const header = () => h('div', { class: 'row sp' },
     h('div', null, h('h1', null, st.title), st.intro ? h('p', { class: 'muted' }, st.intro) : null),
-    st.myTeam ? h('div', { class: 'row' }, ring(st.myTeam.progress, null, 70), h('div', null, h('b', null, st.myTeam.area), h('div', { class: 'muted small' }, '팀 ' + st.myTeam.id))) : null);
+    st.myTeam ? h('div', { class: 'row' }, ring(st.myTeam.progress, null, 70), h('div', null,
+      h('div', { class: 'row' }, h('b', { style: { fontSize: '1.15rem' } }, st.myTeam.name || st.myTeam.area), h('button', { class: 'btn sm', title: '우리 팀 이름을 정하거나 바꿔요', onclick: renameTeam }, st.myTeam.name ? '✏️ 팀명 수정' : '✏️ 팀명 정하기')),
+      h('div', { class: 'muted small' }, (st.myTeam.name ? st.myTeam.area + ' · ' : '') + '팀 ' + st.myTeam.id))) : null);
+  async function renameTeam() {
+    const v = await promptBox('우리 팀 이름 (20자 이내, 학교 이름은 쓰지 마세요)', { value: (st.myTeam && st.myTeam.name) || '', title: '✏️ 팀 이름' });
+    if (v == null || !String(v).trim()) return;
+    try { await rpc('tmRename', { aid, name: v }); toast('팀 이름을 바꿨어요 🎉', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); }
+  }
 
-  const phaseSig = () => JSON.stringify([st.phase, st.myTeam && st.myTeam.status, st.myTeam && st.myTeam.members, st.myTeam && st.myTeam.roles, st.myTeam && st.myTeam.ack, st.classTeams, st.profile, !!st.cfg.roles.length]);
+  const phaseSig = () => JSON.stringify([st.phase, st.myTeam && st.myTeam.name, st.myTeam && st.myTeam.status, st.myTeam && st.myTeam.members, st.myTeam && st.myTeam.roles, st.myTeam && st.myTeam.ack, st.classTeams, st.profile, !!st.cfg.roles.length]);
   async function render() {
     sig = phaseSig(); refs = {};
     if (st.phase === 'profile') return mount(root, header(), profileForm());
@@ -39,7 +46,7 @@ export async function teamView(root, aid, pageId) {
   function classOverview() {
     if (!st.classTeams || !st.classTeams.length) return h('div');
     return h('div', null, h('h2', { style: { marginTop: '22px' } }, '👥 우리 반 팀 구성'), h('div', { class: 'grid g3' }, st.classTeams.map(t => h('div', { class: 'card team-card' + (st.myTeam && st.myTeam.id === t.id ? ' hover' : '') },
-      h('h3', null, t.area, st.myTeam && st.myTeam.id === t.id ? ' ' : '', st.myTeam && st.myTeam.id === t.id ? badge('우리 팀', 'info') : null),
+      h('h3', null, t.name || t.area, st.myTeam && st.myTeam.id === t.id ? ' ' : '', st.myTeam && st.myTeam.id === t.id ? badge('우리 팀', 'info') : null),
       t.members.map(m => h('span', { class: 'member' + (m === me ? ' me' : '') }, m, (t.roles[m] || []).length ? ' · ' + (t.roles[m] || []).map(roleName).join('·').replace(/\(.*\)/, '') : ''))))));
   }
 
@@ -254,7 +261,7 @@ export async function teamView(root, aid, pageId) {
     box.append(mine, h('h3', null, '다른 팀 발표 피드백'), h('p', { class: 'muted' }, '다른 팀의 발표를 보며 잘한 점과 보완할 점을 남겨 주세요.'));
     d.teams.forEach(t => {
       const ta = h('textarea', { rows: 3, maxlength: 600, placeholder: '잘한 점 / 보완할 점' }, t.text);
-      box.append(h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, t.area + ' 팀'), ta, h('button', { class: 'btn sm primary', style: { marginTop: '8px' }, onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: ta.value, public: false }); toast('저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장')));
+      box.append(h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, (t.name || t.area) + ' 팀'), ta, h('button', { class: 'btn sm primary', style: { marginTop: '8px' }, onclick: async () => { try { await rpc('presSave', { aid, teamId: t.id, text: ta.value, public: false }); toast('저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장')));
     });
     if (st.myTeam.feedback && st.myTeam.feedback.length) box.append(h('div', { class: 'card ai-zone' }, h('h3', null, '💌 우리 팀이 받은 피드백'), st.myTeam.feedback.map(f => h('p', null, badge(f.by), ' ', f.text))));
     return box;

@@ -192,6 +192,8 @@ async function tTeams(a, aid, redraw) {
     try { const r = await rpc('teamPhase', { aid, phase: p, force }); if (r.needForce) { if (await confirmBox('확인할 내용이 있어요:\n• ' + r.warns.join('\n• ') + '\n\n그래도 시작할까요?', '그대로 진행', 'danger')) return setPhase(p, true); return; } toast('단계를 바꿨어요: ' + PHASES.find(x => x[0] === p)[1], 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
   }
   return h('div', null,
+    h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('div', null, h('b', null, '🆕 실사용 팀 프로젝트 새로 만들기'), h('p', { class: 'muted small', style: { margin: '4px 0 0' } }, '지금 설정(역할·활동 문항·점수 구성·평가 기준·차시)만 복사해, 학생·팀·진로 기록이 하나도 없는 새 팀 프로젝트를 만들어요. 학생이 진로를 입력하고 팀과 역할을 고르는 단계부터 시작하고, 비공개 초안으로 만들어져요. 지금 이 테스트용 페이지는 그대로 남아요.')),
+      h('button', { class: 'btn hot', onclick: async () => { if (!(await confirmBox('이 팀 프로젝트의 설정을 복사해, 진로 입력부터 시작하는 새 팀 프로젝트를 만들까요?\n(학생·팀·평가 기록은 복사되지 않고, 현재 페이지는 그대로 남아요)', '새로 만들기'))) return; try { const r = await rpc('teamCloneBlank', { aid }); toast('만들었어요: ' + r.assess.title + ' (비공개 초안)', 'ok'); location.hash = '#/a/' + r.assess.id + '/team'; } catch (e) { toast(e.message, 'bad'); } } }, '🆕 실사용용 새로 만들기'))),
     h('div', { class: 'card' }, h('h3', null, '진행 단계'), h('div', { class: 'row' }, PHASES.map(([k, l]) => h('button', { class: 'btn ' + (ov.phase === k ? 'primary' : ''), onclick: () => ov.phase !== k && setPhase(k) }, l))),
       h('p', { class: 'muted small' }, '① 학생이 진로 입력 → ② 팀 편성(반 전체가 볼 수 있음) → ③ 역할 안내 읽고 선택 → ④ 시작하면 팀끼리만 볼 수 있고 기획 페이지가 열려요.')),
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '팀 규칙 · 역할'),
@@ -379,7 +381,7 @@ async function tPresent(a, aid, redraw) {
     drawCombo(d_combo(t));
     function d_combo(x) { return x.combo; }
     return h('div', { class: 'card', style: { marginBottom: '14px' } },
-      h('div', { class: 'row sp' }, h('h3', null, t.area + ' 팀 (' + t.id + ')'), h('span', { class: 'muted small' }, t.members.join(', '))),
+      h('div', { class: 'row sp' }, h('h3', null, (t.name ? t.name + ' · ' : '') + t.area + ' 팀 (' + t.id + ')'), h('span', { class: 'muted small' }, t.members.join(', '))),
       h('div', { class: 'row', style: { alignItems: 'stretch', gap: '12px', flexWrap: 'wrap', margin: '8px 0' } },
         box('👩‍🎓 학생 발표 내용', 's',
           h('p', { class: 'muted small' }, '팀원이 자기 활동지의 발표 탭에서 녹음하면 여기에 들어와요.'),
