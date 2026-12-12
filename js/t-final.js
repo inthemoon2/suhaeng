@@ -34,7 +34,7 @@ export async function finalView(root) {
     const groups = []; cols.forEach(c => { const g = groups[groups.length - 1]; if (g && g.name === c.group) g.n++; else groups.push({ name: c.group, n: 1 }); });
     const have = students().filter(sid => d.rows[sid]);
     const avg = key => { const v = have.map(sid => d.rows[sid].vals[key]).filter(x => x != null); return v.length ? Math.round(v.reduce((x, y) => x + y, 0) / v.length * 10) / 10 : null; };
-    const maxSum = cols.reduce((n, c) => n + (c.key === 'quiz' ? 0 : (c.max || 0)), 0);   // 이해도 점검은 합계에 넣지 않고 별도 차감
+    const maxSum = cols.reduce((n, c) => n + (c.key === 'quiz' || c.key === 'process' ? 0 : (c.max || 0)), 0);   // 이해도 점검·과정 평가는 합계에 넣지 않고 별도 차감
     mount(detailBox,
       h('div', { class: 'row', style: { margin: '8px 0' } }, AS.map(x => h('button', { class: 'btn sm' + (x.id === dsel ? ' primary' : ''), onclick: () => { dsel = x.id; drawDetail(); } }, x.title + ' (' + x.weight + '%)')),
         h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: () => download(a.title + '_평가기준별점수.csv', csv([['학번', ...cols.map(c => c.group + ' ' + c.label + (c.max != null ? '(' + c.max + ')' : '')), ...(isTeam ? [] : ['감점']), '합계(100점)'], ...students().map(sid => { const r = d.rows[sid]; return [sid, ...cols.map(c => r && r.vals[c.key] != null ? r.vals[c.key] : ''), ...(isTeam ? [] : [r ? r.deduct : '']), r && r.final != null ? r.final : '']; })])) }, 'CSV')),

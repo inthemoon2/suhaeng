@@ -675,36 +675,39 @@ test('팀 점수: 구성은 평가계획서 기준(출처 표시) · 이해도 �
   const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
   const cur = (await call('assessGet', { aid }, t.cookie)).body.assess.team;
   // 계획서에서 만든 구성으로 적용 → 출처 plan
-  const sc = { report: 50, peer: 30, process: 20, quiz: 10 };
+  const sc = { report: 50, peer: 50, process: 10, quiz: 10 };
   let r = await call('assessSave', { assess: { id: aid, team: { scoring: sc, scoringSource: 'plan', scoringFound: { report: true, peer: true, process: true, quiz: true } } } }, t.cookie); assert.strictEqual(r.status, 200, JSON.stringify(r.body));
   let g = (await call('assessGet', { aid }, t.cookie)).body.assess.team; assert.strictEqual(g.scoringSource, 'plan'); assert.deepStrictEqual(g.scoring, sc);
   const res = (await call('teamScores', { aid }, t.cookie)).body.result;
   assert.ok(!res.warnings.some(w => /계획서에서 확인되지 않았어요/.test(w)), '계획서 기준이면 출처 경고 없음');
-  assert.ok(!res.warnings.some(w => /계획서 점수 구성 합계/.test(w)), '합계 100 = 만점이면 합계 경고 없음');
+  assert.ok(!res.warnings.some(w => /점수 구성 합계/.test(w)), '팀 보고서+동료평가 = 100 = 만점이면 합계 경고 없음');
   const withQuiz = res.rows.filter(x => x.parts.quiz != null); assert.ok(withQuiz.length >= 4, '이해도 채점된 학생이 있음');
   for (const x of res.rows) {
     const cut = x.parts.quiz == null ? 0 : Math.max(0, Math.round((sc.quiz - x.parts.quiz) * 10) / 10);
     assert.strictEqual(x.parts.quizCut, cut, x.sid + ' 이해도 차감 = 점검 만점 − 받은 점수');
-    const exp = Math.max(0, Math.round(((x.parts.report || 0) + x.parts.adj + (x.parts.peer || 0) + x.parts.process - cut) * 10) / 10);
-    assert.strictEqual(x.total, exp, x.sid + ' 합계 = 보고서+동료+과정+조정−이해도 차감(이해도 점수는 더하지 않음)');
+    const pcut = Math.max(0, Math.round((sc.process - x.parts.process) * 10) / 10);
+    assert.strictEqual(x.parts.processCut, pcut, x.sid + ' 과정 차감 = 과정 만점 − 과정 점수');
+    const exp = Math.max(0, Math.round(((x.parts.report || 0) + x.parts.adj + (x.parts.peer || 0) - pcut - cut) * 10) / 10);
+    assert.strictEqual(x.total, exp, x.sid + ' 합계 = 보고서+동료+조정−과정 차감−이해도 차감(과정·이해도 점수는 더하지 않음)');
+    assert.ok(x.total <= 100 + 20, '구성 100점 기준');
     assert.strictEqual(x.quizMissing, x.parts.quiz == null);
   }
   assert.ok(withQuiz.some(x => x.parts.quizCut > 0) || true);
   assert.ok(res.rows.some(x => x.quizMissing) ? res.warnings.some(w => /이해도 평가를 아직/.test(w)) : true, '이해도 미반영 학생이 있으면 알려 줌');
   // 이해도 점수가 달라도 합계에 더해지지 않는다: 같은 구성에서 이해도 만점 학생은 차감 0
-  const perfect = withQuiz.find(x => x.parts.quizCut === 0); if (perfect) assert.strictEqual(perfect.total, Math.round(((perfect.parts.report || 0) + perfect.parts.adj + (perfect.parts.peer || 0) + perfect.parts.process) * 10) / 10);
+  const perfect = withQuiz.find(x => x.parts.quizCut === 0); if (perfect) assert.strictEqual(perfect.total, Math.max(0, Math.round(((perfect.parts.report || 0) + perfect.parts.adj + (perfect.parts.peer || 0) - perfect.parts.processCut) * 10) / 10));
   // 계획서가 아닌 숫자로 바꾸면 manual + 경고
   r = await call('assessSave', { assess: { id: aid, team: { scoring: { report: 45, peer: 30, process: 20, quiz: 10 } } } }, t.cookie);
   g = (await call('assessGet', { aid }, t.cookie)).body.assess.team; assert.strictEqual(g.scoringSource, 'manual', '직접 고치면 계획서 기준이 아님');
   const res2 = (await call('teamScores', { aid }, t.cookie)).body.result;
-  assert.ok(res2.warnings.some(w => /계획서에서 확인되지 않았어요/.test(w)) && res2.warnings.some(w => /계획서 점수 구성 합계/.test(w)), '출처 경고와 합계 경고');
+  assert.ok(res2.warnings.some(w => /계획서에서 확인되지 않았어요/.test(w)) && res2.warnings.some(w => /점수 구성 합계/.test(w)), '출처 경고와 합계 경고');
   assert.strictEqual(res2.scoringSource, 'manual');
   // 다시 계획서 구성으로
   await call('assessSave', { assess: { id: aid, team: { scoring: cur.scoring, scoringSource: cur.scoringSource, scoringFound: cur.scoringFound } } }, t.cookie);
   // 학생 결과에도 차감이 보임
   await call('gradeRelease', { aid, release: true }, t.cookie);
   const sid = withQuiz.find(x => x.parts.quizCut > 0) ? withQuiz.find(x => x.parts.quizCut > 0).sid : withQuiz[0].sid;
-  const me = (await call('tmResult', { aid }, (await call('demoLogin', { role: 's', sid })).cookie)).body; assert.ok(me.row && me.row.parts.quizCut != null, '학생 결과에 이해도 차감이 포함됨');
+  const me = (await call('tmResult', { aid }, (await call('demoLogin', { role: 's', sid })).cookie)).body; assert.ok(me.row && me.row.parts.quizCut != null && me.row.parts.processCut != null, '학생 결과에 이해도·과정 차감이 포함됨');
 });
 
 test('팀 프로젝트: 역할 선택 단계에서 팀원이 모두 역할을 정하면 그 팀은 바로 프로젝트가 열림', async () => {
@@ -733,6 +736,21 @@ test('팀 프로젝트: 역할 선택 단계에서 팀원이 모두 역할을 �
   const ov = (await call('teamOverview', { aid }, t.cookie)).body; assert.strictEqual(ov.teams.find(x => x.id === tm.id).open, true, '교사 화면에도 열림 표시');
 });
 
+test('팀 프로젝트: 팀 편성 직후(편성 단계)에도 역할을 고를 수 있고, 팀원이 모두 고르면 프로젝트가 열림', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => /실사용/.test(x.title)).id;
+  const ad = (await call('assessGet', { aid }, t.cookie)).body.assess;
+  const c1 = (await call('demoLogin', { role: 's', sid: '1101' })).cookie;
+  let ph = await call('teamPhase', { aid, phase: 'forming' }, t.cookie); assert.strictEqual(ph.status, 200, JSON.stringify(ph.body));
+  const poll = (await call('tmPoll', { aid }, c1)).body; assert.strictEqual(poll.phase, 'forming');
+  assert.strictEqual(poll.myTeam.open, true, '편성 단계여도 팀원이 모두 역할을 골랐으면 열림(교사가 단계를 바꾸길 기다리지 않음)');
+  const pick = await call('tmPickRole', { aid, roleIds: [ad.team.roles[0].id] }, c1); assert.strictEqual(pick.status, 200, '편성 단계에서도 역할 선택 가능: ' + JSON.stringify(pick.body));
+  const pf = await call('tmProfileSave', { aid, field: '공학·IT', major: '컴퓨터공학과' }, c1); assert.strictEqual(pf.status, 200, '편성 단계에서도 진로 수정 가능');
+  const w = await call('tmFieldSave', { aid, page: 'plan', field: ad.team.planFields[0].id, value: '편성 단계에서 시작', baseVer: 0 }, c1);
+  assert.ok(w.status === 200 || /VERSION|CONFLICT/i.test(JSON.stringify(w.body)), '프로젝트 기획 저장 가능: ' + JSON.stringify(w.body));
+  await call('teamPhase', { aid, phase: 'roles' }, t.cookie);
+});
+
 test('팀 프로젝트: 프로젝트 과제(활동 문항)와 이해도 문항은 따로 만들고 따로 저장', async () => {
   const t = await call('demoLogin', { role: 't' });
   const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
@@ -758,6 +776,21 @@ test('팀 프로젝트: 프로젝트 과제(활동 문항)와 이해도 문항�
   const s = await call('demoLogin', { role: 's', sid: '1101' }); const pg = (await call('tmPoll', { aid }, s.cookie)).body.myTeam.pages.find(x => x.roleId === rid);
   assert.ok(pg.fields.length === 1 && pg.fields[0].label.startsWith('교사가 직접'), '학생 활동지에는 프로젝트 과제만');
   await call('assessSave', { assess: { id: aid, team: { roleTasks: before.roleTasks } } }, t.cookie);
+});
+
+test('보고서형 활동지: 한 칸에 문제 하나씩, 개인 활동에 팀·동료 내용 경고', async () => {
+  const AI = require('../lib/ai');
+  const r = await AI.genSheet({ type: 'report_ai', text: '다음 글을 읽고 답하시오. (1) 자료의 핵심 주장을 쓰시오. (2) 근거를 두 가지 제시하시오. (3) 반대 의견을 평가하시오.\n팀원과 함께 해결책을 의논하시오.' });
+  const q = r.stages[0].questions;
+  assert.ok(q.length >= 4, '한 칸에 있던 (1)(2)(3)이 나뉨: ' + q.length);
+  assert.ok(q.every(x => !/\(2\)|\(3\)/.test(x.prompt)), '한 칸에 둘 이상의 번호 문제가 남지 않음');
+  assert.ok(q.every((x, i) => x.id === 's1q' + (i + 1)), '문항 번호가 차례로 매겨짐');
+  assert.ok(r.notes.some(n => /한 칸에 하나씩/.test(n)), '나눴다는 안내');
+  assert.ok(r.notes.some(n => /팀원/.test(n)), '개인 활동에 팀 표현이 있으면 알림');
+  const clean = await AI.genSheet({ type: 'report_ai', text: '지역 환경 문제를 조사해 개인 보고서를 쓰시오.\n조사한 자료의 출처를 밝히시오.' });
+  assert.ok(!clean.notes.some(n => /팀|동료/.test(n)), '팀 내용이 없으면 경고 없음');
+  const pts = r.stages[0].questions.reduce((n, x) => n + x.points, 0);
+  assert.ok(pts > 0);
 });
 
 (async () => {

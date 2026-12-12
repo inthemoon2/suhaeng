@@ -333,7 +333,7 @@ async function editTab(data) {
       const src = await gatherSources();   // 저장된 파일·계획 내용을 그대로 사용(다시 올릴 필요 없음)
       const r = await rpc('aiGenerateSheet', { aid: a.id, text: src.text, hint: aiHint.value });
       reset();
-      const done = await previewSheet(r.sheet, r.mock ? '모의 AI로 만든 예시예요. Claude API 키를 넣으면 계획안·문제 내용에 맞게 만들어져요.' : '');
+      const done = await previewSheet(r.sheet, [r.mock ? '모의 AI로 만든 예시예요. Claude API 키를 넣으면 계획안·문제 내용에 맞게 만들어져요.' : '', ...((r.sheet && r.sheet.notes) || [])].filter(Boolean).join(' / '));
       if (!done) return toast('미리보기를 버렸어요. 기존 활동지는 그대로예요.', 'info');
       const newStages = done.stages.map(st => Object.assign({}, st, { id: rid(), questions: st.questions.map(q => Object.assign({}, q, { id: qid() })) }));
       let how = 'replace';

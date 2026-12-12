@@ -19,6 +19,17 @@ export async function rpc(action, payload) {
   }
   return j;
 }
+// 이전에 받은 결과가 있으면 바로 돌려주고(화면이 곧바로 나타남), 새 결과는 뒤에서 받아 onFresh로 알려 준다.
+// 저장소가 느려도 화면 전환이 빨라진다. 사용자가 바뀌면(로그인·로그아웃) 반드시 비운다.
+const swrMem = new Map();
+export function clearSWR() { swrMem.clear(); }
+export async function rpcSWR(action, payload, onFresh) {
+  const key = action + ':' + JSON.stringify(payload || {});
+  const hit = swrMem.get(key);
+  const p = rpc(action, payload).then(r => { swrMem.set(key, r); return r; });
+  if (hit) { p.then(r => { if (onFresh) onFresh(r); }).catch(() => { }); return hit; }
+  return p;
+}
 // 오류를 토스트로 보여 주고 undefined 반환
 export async function safe(action, payload) {
   try { return await rpc(action, payload); } catch (e) { toast(e.message, 'bad'); return undefined; }

@@ -1,14 +1,13 @@
 import { h, mount, toast, modal, promptBox, confirmBox, loadingEl, badge, ring, confetti, fmtDur, fmtDate, fmtTime, TYPE_INFO, debounce, safeLink, download } from './ui.js';
-import { rpc, uploadFile, fileDataUrl, fileBlob } from './api.js';
+import { rpc, rpcSWR, uploadFile, fileDataUrl, fileBlob } from './api.js';
 import { createGuard, preflightCheck } from './guard.js';
 import { domToPdf } from './files.js';
 import { getUser } from './main.js';
 
 // ───────────────── 학생 홈: 한 학기 수행평가 한눈에 ─────────────────
 export async function homeView(root) {
-  const { items } = await rpc('myDashboard');
-  const main = items.filter(x => !x.parent);
-  const done = main.filter(x => x.mine === 'submitted' || x.mine === 'done').length;
+  let alive = true;
+  const first = await rpcSWR('myDashboard', {}, r => { if (alive) paint(r.items); });   // 이전 결과를 바로 보여 주고 뒤에서 새로 고침
   const u = getUser();
   // 세특에 쓰고 싶은 평가 고르기
   const wishBox = h('div', { class: 'card', style: { marginTop: '18px' } });
@@ -24,24 +23,34 @@ export async function homeView(root) {
         h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn primary', onclick: async () => { try { const r = await rpc('setukWishSet', { aids: [...picks], note: note.value }); toast('저장했어요 (' + r.n + '개 선택)', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '💾 저장'), wish ? h('span', { class: 'muted small' }, '이전에 저장한 선택이 있어요') : null));
     } catch (e) { /* 선택 기능을 못 불러와도 홈은 그대로 */ }
   })();
+  function paint(items) {
+    const main = items.filter(x => !x.parent);
+    const done = main.filter(x => x.mine === 'submitted' || x.mine === 'done').length;
   mount(root,
-    h('div', { class: 'row sp' },
-      h('div', null, h('h1', null, '안녕하세요, ', h('span', { class: 'grad' }, u.sid), ' 님 👋'), h('p', { class: 'muted' }, '이번 학기 수행평가를 여기서 한눈에 볼 수 있어요.')),
-      h('div', { class: 'row' }, ring(main.length ? done / main.length : 0, done + '/' + main.length, 84), h('span', { class: 'muted small' }, '제출 완료'))),
-    main.length ? h('div', { class: 'grid g2' }, main.map(card)) : h('div', { class: 'card center' }, h('h3', null, '아직 열린 수행평가가 없어요 🌱'), h('p', { class: 'muted' }, '선생님이 수행평가를 열면 여기에 나타나요.')),
-    wishBox);
+      h('div', { class: 'row sp' },
+        h('div', null, h('h1', null, '안녕하세요, ', h('span', { class: 'grad' }, u.sid), ' 님 👋'), h('p', { class: 'muted' }, '이번 학기 수행평가를 여기서 한눈에 볼 수 있어요.')),
+        h('div', { class: 'row' }, ring(main.length ? done / main.length : 0, done + '/' + main.length, 84), h('span', { class: 'muted small' }, '제출 완료'))),
+      main.length ? h('div', { class: 'grid g2' }, main.map(card)) : h('div', { class: 'card center' }, h('h3', null, '아직 열린 수행평가가 없어요 🌱'), h('p', { class: 'muted' }, '선생님이 수행평가를 열면 여기에 나타나요.')),
+      wishBox);
+  }
+  paint(first.items);
+  return () => { alive = false; };
   function card(a) {
     const ti = TYPE_INFO[a.type];
     const closed = a.status === 'closed';
     let label, href, kind = 'primary';
-    if (a.type === 'team') { label = '팀 프로젝트 열기 🚀'; href = '#/team/' + a.id; }
+    if (a.type === 'team') { label = '프로젝트 열기 🚀'; href = '#/team/' + a.id; }
     else if (a.mine === 'submitted') { label = a.released ? '결과 보기 🎉' : '제출 완료 ✔'; href = a.released ? '#/r/' + a.id : '#/a/' + a.id; kind = a.released ? 'hot' : ''; }
     else if (a.mine === 'working') { label = '이어서 하기 ✏️'; href = '#/a/' + a.id; }
     else { label = closed ? '마감됨' : '시작하기 🚀'; href = closed ? null : '#/a/' + a.id; }
     const el = h('div', { class: 'card hover', style: { '--acc': ti.color }, onclick: () => href && (location.hash = href) },
       h('div', { class: 'row' }, h('div', { class: 'type-badge' }, ti.icon), h('div', { class: 'grow' }, h('h3', null, a.title), h('div', { class: 'row' }, badge(ti.name), a.due ? badge('마감 ' + a.due) : null, a.score != null ? badge('내 점수 ' + a.score + ' / ' + a.points, 'ok') : null))),
       h('p', { class: 'muted' }, ti.desc),
-      h('button', { class: 'btn ' + kind, disabled: !href, style: { marginTop: '8px' } }, label));
+      a.type === 'team'
+        ? h('div', { class: 'row', style: { marginTop: '8px' } },
+          h('button', { class: 'btn', title: '진로를 입력하고 역할을 골라요', onclick: e => { e.stopPropagation(); location.hash = '#/team/' + a.id + '/setup'; } }, '🧭 진로·역할 선택'),
+          h('button', { class: 'btn ' + kind, title: '팀이 정해지고 팀원 모두 역할을 고르면 열려요', onclick: e => { e.stopPropagation(); location.hash = '#/team/' + a.id; } }, label))
+        : h('button', { class: 'btn ' + kind, disabled: !href, style: { marginTop: '8px' } }, label));
     return el;
   }
 }

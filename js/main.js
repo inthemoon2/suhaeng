@@ -1,5 +1,5 @@
 import { h, mount, toast, modal, loadingEl, clsLabel } from './ui.js';
-import { rpc } from './api.js';
+import { rpc, clearSWR } from './api.js';
 
 const app = document.getElementById('app');
 const S = { user: null, demo: null };
@@ -27,7 +27,7 @@ async function loginView() {
     msg.textContent = '';
     try {
       const r = kind === 'demo' ? await rpc('demoLogin', extra) : await rpc('login', role === 't' ? { role: 't', password: pin.value } : { role: 's', sid: sid.value.trim(), pin: pin.value });
-      S.user = await rpc('me'); location.hash = '#/'; render();
+      clearSWR(); S.user = await rpc('me'); location.hash = '#/'; render(); preloadModules();
       if (S.user.role === 's' && S.user.mustChange) forcePinChange();
     } catch (e) { msg.textContent = e.message; }
   }
@@ -109,13 +109,20 @@ function shell(root, parts) {
     h('button', { class: 'btn sm', onclick: logout }, '나가기'));
   mount(app, bar, root);
 }
-async function logout() { try { await rpc('logout'); } catch (e) { } S.user = null; location.hash = ''; render(); }
+async function logout() { try { await rpc('logout'); } catch (e) { } clearSWR(); S.user = null; location.hash = ''; render(); }
 function render() { route(); }
 window.addEventListener('hashchange', () => { if (S.user) route(); });
-window.addEventListener('sh-logout', () => { if (S.user) { S.user = null; toast('로그인이 만료되었어요. 다시 입장해 주세요.', 'bad'); render(); } });
+window.addEventListener('sh-logout', () => { clearSWR(); if (S.user) { S.user = null; toast('로그인이 만료되었어요. 다시 입장해 주세요.', 'bad'); render(); } });
 
+// 자주 쓰는 화면 코드를 미리 받아 둔다(화면을 열 때 코드 내려받기를 기다리지 않게)
+function preloadModules() {
+  if (!S.user) return;
+  const list = S.user.role === 't' ? ['./teacher.js', './t-assess.js', './t-team.js', './t-monitor.js', './t-final.js'] : ['./student.js', './team-student.js', './guard.js', './files.js'];
+  const go = () => list.forEach((m, i) => setTimeout(() => import(m).catch(() => { }), i * 120));
+  (window.requestIdleCallback || (f => setTimeout(f, 400)))(go);
+}
 (async function boot() {
   try { S.user = await rpc('me'); } catch (e) { S.user = null; }
-  render();
+  render(); preloadModules();
   if (S.user && S.user.role === 's' && S.user.mustChange) forcePinChange();
 })();
