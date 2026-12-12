@@ -68,9 +68,9 @@ async function route() {
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean);
   const isT = S.user.role === 't';
   // 실시간 감시판: 상단 메뉴 없이 별도 창 전용 화면
-  if (isT && parts[0] === 'live' && parts[1] && ID.test(parts[1])) {
+  if (isT && (parts[0] === 'live' || parts[0] === 'livet') && parts[1] && ID.test(parts[1])) {
     const lroot = h('main', { class: 'live' }, loadingEl()); document.documentElement.classList.add('live-mode'); mount(app, lroot);
-    try { const c = (await import('./t-live.js')).liveView(lroot, parts[1], parts[2]); if (typeof c === 'function') cleanup = c; } catch (e) { mount(lroot, h('p', { class: 'live-err' }, e.message)); }
+    try { const c = parts[0] === 'livet' ? (await import('./t-teamlive.js')).teamLiveView(lroot, parts[1], parts[2]) : (await import('./t-live.js')).liveView(lroot, parts[1], parts[2]); if (typeof c === 'function') cleanup = c; } catch (e) { mount(lroot, h('p', { class: 'live-err' }, e.message)); }
     return;
   }
   document.documentElement.classList.remove('live-mode');

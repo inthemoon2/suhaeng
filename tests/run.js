@@ -149,6 +149,89 @@ test('학생: 다른 학생 기록·미래 단계·정답 노출 없음', async 
   const nav2 = await call('attemptNav', { aid: ai.id, to: 2 }, s.cookie);
   assert.ok(nav2.status >= 400, '한 번에 건너뛰기 거부');
 });
+test('AI 구간 비밀번호: 다음 단계가 숨겨져 있어도 입력을 요구하고, 비밀번호 없는 첫 시도는 틀린 횟수로 세지 않음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const ai = (await call('assessList', {}, t.cookie)).body.assessments.find(a => a.type === 'report_ai');
+  const s = await call('demoLogin', { role: 's', sid: '1116' });
+  await call('attemptStart', { aid: ai.id }, s.cookie);
+  for (let i = 0; i < 12; i++) {   // 비밀번호 없이 12번 눌러도 잠기지 않아야 함
+    const r = await call('attemptNav', { aid: ai.id, to: 1 }, s.cookie);
+    assert.ok(r.status >= 400 && r.body.need === 'start', '시작 비밀번호가 필요하다고 알려 줌: ' + JSON.stringify(r.body));
+  }
+  const wrong = await call('attemptNav', { aid: ai.id, to: 1, pwStart: 'nope' }, s.cookie);
+  assert.ok(wrong.status >= 400 && wrong.body.need === 'start', '틀린 비밀번호는 거부');
+});
+test('수행평가 삭제(보관)와 복원: 학생 화면에서 빠지고 복원하면 돌아옴, 팀 프로젝트의 숨은 이해도 평가도 함께', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const made = await call('assessCreate', { type: 'solve', title: '삭제 시험용' }, t.cookie); assert.strictEqual(made.status, 200, JSON.stringify(made.body));
+  const aid = made.body.assess.id;
+  await call('assessSave', { assess: { id: aid, status: 'open' } }, t.cookie);
+  const s = await call('demoLogin', { role: 's', sid: '1117' });
+  const seen = async () => ((await call('myDashboard', {}, s.cookie)).body.items || (await call('myDashboard', {}, s.cookie)).body.assessments || []).some(x => x.id === aid);
+  assert.ok(await seen(), '열린 수행평가는 학생에게 보임');
+  assert.strictEqual((await call('assessDelete', { aid }, t.cookie)).status, 200);
+  assert.ok(!(await seen()), '삭제하면 학생 화면에서 빠짐');
+  const lst = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.id === aid); assert.ok(lst && lst.archived === true, '교사 목록에는 삭제한 것으로 남음(복원용)');
+  assert.strictEqual((await call('assessRestore', { aid }, t.cookie)).status, 200);
+  assert.ok(await seen(), '복원하면 다시 보임(원래 열림 상태로)');
+  assert.strictEqual((await call('assessList', {}, t.cookie)).body.assessments.find(x => x.id === aid).archived, false);
+  assert.strictEqual((await call('assessDelete', { aid: 'nope' }, t.cookie)).status, 404);
+  assert.ok((await call('assessDelete', { aid }, s.cookie)).status >= 400, '학생은 삭제 못 함');
+  await call('assessDelete', { aid }, t.cookie);
+});
+
+test('문항별 사진 칸: 켠 문항에만 올릴 수 있고, 내 이미지 파일만·3장까지, 교사 채점 화면·PDF 자료에 나옴', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const made = await call('assessCreate', { type: 'solve', title: '사진 칸 시험용' }, t.cookie); const aid = made.body.assess.id;
+  const stages = [{ title: '1단계', mode: 'noai', questions: [{ type: 'long', prompt: '풀이 과정을 사진으로 올리세요.', points: 10, photo: true }, { type: 'short', prompt: '사진 없는 문항', points: 5 }] }];
+  const sv = await call('assessSave', { assess: { id: aid, status: 'open', stages } }, t.cookie); assert.strictEqual(sv.status, 200, JSON.stringify(sv.body));
+  const st = (await call('assessGet', { aid }, t.cookie)).body.assess.stages[0].questions;
+  assert.strictEqual(st[0].photo, true); assert.ok(!st[1].photo);
+  const s = await call('demoLogin', { role: 's', sid: '1112' }), s2 = await call('demoLogin', { role: 's', sid: '1113' });
+  await call('attemptStart', { aid }, s.cookie);
+  const view = (await call('attemptGet', { aid }, s.cookie)).body.view; assert.strictEqual(view.stages[0].questions[0].photo, true, '학생 화면에 사진 칸 표시가 전달됨');
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const up = async c => (await call('fileUpload', { name: 'a.png', mime: 'image/png', b64: png, kind: 'qphoto', aid }, c)).body.id;
+  const mine = await up(s.cookie), other = await up(s2.cookie);
+  const q0 = st[0].id, q1 = st[1].id;
+  const r1 = await call('attemptSave', { aid, answers: { [q0]: '풀이 사진 참고' }, photos: { [q0]: [mine, other, 'fnope'], [q1]: [mine] } }, s.cookie); assert.strictEqual(r1.status, 200, JSON.stringify(r1.body));
+  const v2 = (await call('attemptGet', { aid }, s.cookie)).body.view;
+  assert.deepStrictEqual(v2.photos[q0], [mine], '남이 올린 파일·없는 파일은 걸러지고 내 사진만 저장'); assert.ok(!v2.photos[q1], '사진 칸이 없는 문항에는 저장되지 않음');
+  const many = []; for (let i = 0; i < 5; i++) many.push(await up(s.cookie));
+  await call('attemptSave', { aid, photos: { [q0]: many } }, s.cookie);
+  assert.strictEqual((await call('attemptGet', { aid }, s.cookie)).body.view.photos[q0].length, 3, '문항당 3장까지');
+  const det = (await call('gradeGet', { aid, sid: '1112' }, t.cookie)).body; assert.strictEqual((det.photos[q0] || []).length, 3, '교사 채점 화면에 사진 전달');
+  const pdfd = (await call('attemptPdfData', { aid }, s.cookie)).body; assert.ok(pdfd.photos[q0].length === 3 && pdfd.stages[0].questions[0].photo, 'PDF 자료에 사진 포함');
+  await call('attemptSubmit', { aid }, s.cookie);
+  const gr = await call('gradeRun', { aid, sid: '1112' }, t.cookie); assert.strictEqual(gr.status, 200, JSON.stringify(gr.body));
+  // 글 없이 사진으로만 답한 문항은 자동 채점하지 않고 교사가 사진을 보고 채점
+  const s3 = await call('demoLogin', { role: 's', sid: '1114' }); await call('attemptStart', { aid }, s3.cookie);
+  await call('attemptSave', { aid, photos: { [q0]: [await up(s3.cookie)] } }, s3.cookie); await call('attemptSubmit', { aid }, s3.cookie);
+  await call('gradeRun', { aid, sid: '1114' }, t.cookie);
+  const it = (await call('gradeGet', { aid, sid: '1114' }, t.cookie)).body.grade.items[q0];
+  assert.ok(it.auto === null && /사진/.test(it.why), '사진만 낸 문항은 자동 채점 대신 교사 채점 안내: ' + JSON.stringify(it));
+  await call('assessDelete', { aid }, t.cookie);
+});
+test('팀 프로젝트 실시간 작성 화면: 팀별 작성 중·진행률·마지막 수정, 한 팀의 내용 전체(읽기 전용)', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
+  const live = await call('teamLive', { aid }, t.cookie); assert.strictEqual(live.status, 200, JSON.stringify(live.body));
+  assert.ok(live.body.teams.length >= 5, '팀 목록'); assert.ok(live.body.pages.length >= 2);
+  const tm = live.body.teams.find(x => x.members.length && x.open && x.lastEdit);
+  assert.ok(tm && typeof tm.progress === 'number' && tm.per, '진행률·페이지별 요약');
+  // 학생이 입력 신호를 보내면 '작성 중'으로 보임
+  const lead = tm.members[0], sc = await call('demoLogin', { role: 's', sid: lead });
+  await call('tmPresence', { aid, page: live.body.pages[0].id, field: 'x' }, sc.cookie);
+  const live2 = (await call('teamLive', { aid }, t.cookie)).body.teams.find(x => x.id === tm.id);
+  assert.ok(live2.writing.some(w => w.sid === lead), '입력 신호가 있으면 작성 중으로 표시');
+  const det = await call('teamLiveDetail', { aid, teamId: tm.id }, t.cookie); assert.strictEqual(det.status, 200, JSON.stringify(det.body));
+  assert.ok(det.body.pages.length && Object.keys(det.body.fields).length, '칸 내용 전체');
+  assert.ok(!JSON.stringify(det.body).includes('answerKey'), '교사용 정답이 섞이지 않음');
+  assert.ok((await call('teamLive', { aid }, sc.cookie)).status >= 400, '학생은 볼 수 없음');
+  assert.ok((await call('teamLiveDetail', { aid, teamId: tm.id }, sc.cookie)).status >= 400, '학생은 볼 수 없음');
+  assert.strictEqual((await call('teamLiveDetail', { aid, teamId: 'nope' }, t.cookie)).status, 404);
+});
+
 test('개인정보: 학교명이 저장·전송 결과에 남지 않음', async () => {
   const t = await call('demoLogin', { role: 't' });
   const list = (await call('assessList', {}, t.cookie)).body.assessments;
@@ -751,6 +834,83 @@ test('팀 프로젝트: 팀 편성 직후(편성 단계)에도 역할을 고를 
   await call('teamPhase', { aid, phase: 'roles' }, t.cookie);
 });
 
+test('팀 프로젝트: 코랩 링크(URL) 칸 · 조장만 쓰는 점검 칸 · 칸 종류별 검사', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
+  const before = (await call('assessGet', { aid }, t.cookie)).body.assess.team;
+  const leaderId = before.roles.find(r => r.leader).id;
+  const ovT = (await call('teamOverview', { aid }, t.cookie)).body.teams.filter(x => x.status !== 'submitted' && x.members.some(m => (x.roles[m] || []).includes(leaderId)));
+  let ts = null, rid = null;
+  for (const tm0 of ovT) for (const r of before.roles.filter(r => !r.leader)) if (!ts && tm0.members.some(m => (tm0.roles[m] || []).includes(r.id) && !(tm0.roles[m] || []).includes(leaderId))) { ts = tm0; rid = r.id; }
+  assert.ok(ts, '아직 제출하지 않은 팀에 담당 학생과 조장이 있음');
+  const edited = JSON.parse(JSON.stringify(before.roleTasks));
+  edited[rid].tasks = [
+    { prompt: '코랩 파일 링크', hint: 'https://colab…', type: 'url', required: true },
+    { prompt: '(조장) 코랩 실행 점검 결과', type: 'select', options: ['오류 없이 정상 실행됨', '오류가 있어 수정함'], leaderOnly: true },
+    { prompt: '(조장) 발견한 오류와 수정한 내용', leaderOnly: true },
+    { prompt: '선택지가 하나뿐인 칸', type: 'select', options: ['하나'] }
+  ];
+  const sv = await call('assessSave', { assess: { id: aid, team: { roleTasks: edited } } }, t.cookie); assert.strictEqual(sv.status, 200, JSON.stringify(sv.body));
+  const g = (await call('assessGet', { aid }, t.cookie)).body.assess.team.roleTasks[rid].tasks;
+  assert.strictEqual(g[0].type, 'url'); assert.strictEqual(g[0].required, true); assert.strictEqual(g[1].type, 'select'); assert.strictEqual(g[1].leaderOnly, true); assert.strictEqual(g[3].type, 'text', '선택지가 2개 미만이면 서술 칸으로');
+  // 학생 화면: 직접 만든 조장 점검 칸이 있으면 자동 점검 칸은 붙지 않음
+  const holder = ts.members.find(m => (ts.roles[m] || []).includes(rid) && !(ts.roles[m] || []).includes(leaderId));
+  const lead = ts.members.find(m => (ts.roles[m] || []).includes(leaderId));
+  const hc = (await call('demoLogin', { role: 's', sid: holder })).cookie, lc = (await call('demoLogin', { role: 's', sid: lead })).cookie;
+  const page = (await call('tmPoll', { aid }, hc)).body.myTeam.pages.find(x => x.roleId === rid);
+  assert.ok(!page.fields.some(f => f.id.startsWith('_lc')), '직접 만든 조장 점검 칸이 있으면 자동 점검 칸은 없음');
+  const fid = n => page.fields[n].id;
+  const save = (cookie, n, value) => call('tmFieldSave', { aid, page: page.id, field: fid(n), value, baseVer: 0 }, cookie);
+  // 링크 칸: https만
+  assert.ok((await save(hc, 0, 'javascript:alert(1)')).status >= 400, 'javascript: 링크 거부');
+  assert.ok((await save(hc, 0, 'http://colab.example.com/x')).status >= 400, 'http 링크 거부');
+  const okUrl = await save(hc, 0, 'https://colab.research.google.com/drive/abc123?usp=sharing'); assert.strictEqual(okUrl.status, 200, JSON.stringify(okUrl.body));
+  // 조장만 쓰는 칸: 담당 학생은 못 씀, 조장은 씀(선택 칸은 목록 안의 값만)
+  assert.strictEqual((await save(hc, 1, '오류 없이 정상 실행됨')).status, 403, '담당 학생은 조장 점검 칸을 못 씀');
+  assert.ok((await save(lc, 1, '아무 값')).status >= 400, '선택 칸은 목록에 있는 값만');
+  assert.strictEqual((await save(lc, 1, '오류가 있어 수정함')).status, 200, '조장은 점검 칸을 씀');
+  assert.strictEqual((await save(lc, 2, '3번 셀에서 오류가 나서 고쳤어요.')).status, 200);
+  // 자동 조장 점검 칸: 직접 만든 점검 칸이 없는 역할에는 선택·서술 칸이 붙고 비워도 제출 가능
+  const edited2 = JSON.parse(JSON.stringify(before.roleTasks)); edited2[rid].tasks = [{ prompt: '코랩 링크', type: 'url' }, { prompt: '설명', hint: '' }];
+  await call('assessSave', { assess: { id: aid, team: { roleTasks: edited2 } } }, t.cookie);
+  const page2 = (await call('tmPoll', { aid }, hc)).body.myTeam.pages.find(x => x.roleId === rid);
+  const auto = page2.fields.filter(f => f.id.startsWith('_lc')); assert.ok(auto.length === 3 && auto.every(f => f.leaderOnly && f.optional), '자동 조장 점검 칸 3개(링크 칸이 있어 최종 링크 칸 포함)');
+  const lcSave = await call('tmFieldSave', { aid, page: page2.id, field: '_lc1', value: '오류를 찾아 고쳤음', baseVer: 0 }, lc); assert.strictEqual(lcSave.status, 200, JSON.stringify(lcSave.body));
+  assert.strictEqual((await call('tmFieldSave', { aid, page: page2.id, field: '_lc1', value: '오류를 찾아 고쳤음', baseVer: 0 }, hc)).status, 403, '담당 학생은 자동 점검 칸도 못 씀');
+  await call('assessSave', { assess: { id: aid, team: { leaderCheck: false } } }, t.cookie);
+  const page3 = (await call('tmPoll', { aid }, hc)).body.myTeam.pages.find(x => x.roleId === rid); assert.ok(!page3.fields.some(f => f.id.startsWith('_lc')), '끄면 자동 점검 칸이 없음');
+  await call('assessSave', { assess: { id: aid, team: { leaderCheck: true, roleTasks: before.roleTasks } } }, t.cookie);
+});
+
+test('팀 프로젝트: 캡처·파일은 문항 바로 아래에 올림(문항별 첨부, 조장 점검 칸은 조장만)', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
+  const before = (await call('assessGet', { aid }, t.cookie)).body.assess.team;
+  const leaderId = before.roles.find(r => r.leader).id;
+  const ovT = (await call('teamOverview', { aid }, t.cookie)).body.teams.filter(x => x.status !== 'submitted' && x.members.some(m => (x.roles[m] || []).includes(leaderId)));
+  let ts = null, rid = null;
+  for (const tm0 of ovT) for (const r of before.roles.filter(r => !r.leader)) if (!ts && tm0.members.some(m => (tm0.roles[m] || []).includes(r.id) && !(tm0.roles[m] || []).includes(leaderId))) { ts = tm0; rid = r.id; }
+  const edited = JSON.parse(JSON.stringify(before.roleTasks));
+  edited[rid].tasks = [{ prompt: '분석 결과 화면을 캡처해 제시하세요.' }, { prompt: '느낀 점을 쓰세요.' }, { prompt: '그래프를 그려 올리세요.', attach: false }, { prompt: '(조장) 점검 캡처', leaderOnly: true, attach: true }];
+  await call('assessSave', { assess: { id: aid, team: { roleTasks: edited } } }, t.cookie);
+  const holder = ts.members.find(m => (ts.roles[m] || []).includes(rid) && !(ts.roles[m] || []).includes(leaderId)), lead = ts.members.find(m => (ts.roles[m] || []).includes(leaderId));
+  const hc = (await call('demoLogin', { role: 's', sid: holder })).cookie, lc = (await call('demoLogin', { role: 's', sid: lead })).cookie;
+  const page = (await call('tmPoll', { aid }, hc)).body.myTeam.pages.find(x => x.roleId === rid);
+  assert.deepStrictEqual(page.fields.slice(0, 4).map(f => !!f.attach), [true, false, false, true], '문구로 짐작(캡처·화면) · 교사가 끈 문항은 꺼짐');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64').toString('base64');
+  const up = async cookie => (await call('fileUpload', { name: 'cap.png', mime: 'image/png', b64: png, kind: 'teamfile', aid }, cookie)).body;
+  const f1 = await up(hc); assert.ok(f1.id, JSON.stringify(f1));
+  const at = await call('tmAttach', { aid, page: page.id, fileId: f1.id, field: page.fields[0].id }, hc); assert.strictEqual(at.status, 200, JSON.stringify(at.body));
+  const files = (await call('tmPoll', { aid }, hc)).body.myTeam.pageFiles[page.id];
+  assert.ok(files.some(x => x.id === f1.id && x.field === page.fields[0].id), '파일이 그 문항에 붙음');
+  assert.ok((await call('tmAttach', { aid, page: page.id, fileId: f1.id, field: 'nope' }, hc)).status >= 400, '없는 문항에는 못 붙임');
+  const f2 = await up(hc); assert.strictEqual((await call('tmAttach', { aid, page: page.id, fileId: f2.id, field: page.fields[3].id }, hc)).status, 403, '조장 점검 칸에는 담당 학생이 못 붙임');
+  const f3 = await up(lc); assert.strictEqual((await call('tmAttach', { aid, page: page.id, fileId: f3.id, field: page.fields[3].id }, lc)).status, 200, '조장은 점검 칸에 붙임');
+  for (let i = 0; i < 4; i++) { const fx = await up(hc); const r = await call('tmAttach', { aid, page: page.id, fileId: fx.id, field: page.fields[0].id }, hc); if (i < 3) assert.strictEqual(r.status, 200); else assert.ok(r.status >= 400, '한 문항 4개 제한'); }
+  assert.strictEqual((await call('tmDetach', { aid, page: page.id, fileId: f1.id }, hc)).status, 200);
+  await call('assessSave', { assess: { id: aid, team: { roleTasks: before.roleTasks } } }, t.cookie);
+});
+
 test('팀 프로젝트: 프로젝트 과제(활동 문항)와 이해도 문항은 따로 만들고 따로 저장', async () => {
   const t = await call('demoLogin', { role: 't' });
   const aid = (await call('assessList', {}, t.cookie)).body.assessments.find(x => x.type === 'team' && !/실사용/.test(x.title)).id;
@@ -774,7 +934,7 @@ test('팀 프로젝트: 프로젝트 과제(활동 문항)와 이해도 문항�
   // 이해도 평가에는 이해도 문항만, 학생 활동지에는 과제만
   const qa = (await call('assessGet', { aid }, t.cookie)).body.quizAssess; const stg = qa.stages.find(x => x.role === rid); assert.ok(stg && stg.questions.length === 1 && stg.questions[0].prompt.startsWith('새 이해도'), '이해도 평가에는 이해도 문항만');
   const s = await call('demoLogin', { role: 's', sid: '1101' }); const pg = (await call('tmPoll', { aid }, s.cookie)).body.myTeam.pages.find(x => x.roleId === rid);
-  assert.ok(pg.fields.length === 1 && pg.fields[0].label.startsWith('교사가 직접'), '학생 활동지에는 프로젝트 과제만');
+  assert.ok(pg.fields.filter(f => !f.optional).length === 1 && pg.fields[0].label.startsWith('교사가 직접'), '학생 활동지에는 프로젝트 과제만(조장 점검 칸은 별도 선택 칸)');
   await call('assessSave', { assess: { id: aid, team: { roleTasks: before.roleTasks } } }, t.cookie);
 });
 

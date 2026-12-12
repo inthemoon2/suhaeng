@@ -2,6 +2,14 @@ import { h, mount, toast, modal, promptBox, badge, loadingEl, fmtDur, fmtTime, f
 import { rpc, fileDataUrl } from './api.js';
 import { timeAdjustDialog } from './t-timeadj.js';
 
+// 📷 문항에 올린 사진 보여 주기(사진은 비동기로 채워요)
+function photoThumbs(ids) {
+  if (!ids || !ids.length) return null;
+  const box = h('div', { class: 'thumbs' });
+  ids.forEach(async id => { box.append(h('img', { class: 'report-img', alt: '문항에 올린 사진', src: await fileDataUrl(id).catch(() => '') })); });
+  return box;
+}
+
 const EVT = { hidden: '탭/창 이동', blur: '창 포커스 이탈', fullscreen_exit: '전체화면 해제', paste: '붙여넣기 시도', copy: '복사 시도', cut: '잘라내기 시도', contextmenu: '우클릭', shortcut: '단축키', drop: '끌어다 놓기', offline: '연결 끊김' };
 
 // 실시간 모니터: 6초마다 갱신. 반환값은 정리 함수.
@@ -69,7 +77,7 @@ export async function studentModal(aid, sid, hooks = {}) {
         async function act(e, a) { try { await rpc('eventAct', { aid, sid, eventId: e.id, act: a }); refresh(); hooks.onChange && hooks.onChange(); } catch (er) { toast(er.message, 'bad'); } }
         const stages = await Promise.all(d.stages.map(async (s, i) => h('div', { class: 'card', style: { marginBottom: '10px', borderColor: i === d.nav.cur ? 'var(--c1)' : '' } },
           h('div', { class: 'row' }, h('b', null, (i + 1) + '. ' + s.title), s.mode === 'ai' ? badge('🤖 AI', 'ai') : badge('🔒'), i === d.nav.cur ? badge('현재 위치', 'info') : null, i < d.nav.floor ? badge('잠김(완료)') : i > d.nav.max ? badge('아직 안 열림') : null),
-          s.questions.map((q, qi) => h('div', { class: 'q', style: { margin: '8px 0' } }, h('div', { class: 'small' }, 'Q' + (qi + 1) + '. ' + q.prompt), h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(d.answers[q.id])] != null ? q.choices[Number(d.answers[q.id])] : '(무응답)') : (d.answers[q.id] || h('span', { class: 'muted' }, '(아직 비어 있음)'))))),
+          s.questions.map((q, qi) => h('div', { class: 'q', style: { margin: '8px 0' } }, h('div', { class: 'small' }, 'Q' + (qi + 1) + '. ' + q.prompt), h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(d.answers[q.id])] != null ? q.choices[Number(d.answers[q.id])] : '(무응답)') : (d.answers[q.id] || h('span', { class: 'muted' }, '(아직 비어 있음)')), photoThumbs((d.photos || {})[q.id])))),
           d.evidence[s.id] ? h('div', { class: 'ai-zone' }, h('b', null, 'AI 활용 기록'), d.evidence[s.id].links.length ? h('div', null, '링크: ', d.evidence[s.id].links.map(l => [safeLink(l), ' '])) : null, d.evidence[s.id].prompt ? h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, '핵심 프롬프트: ' + d.evidence[s.id].prompt) : null, h('div', { class: 'thumbs' }, await Promise.all(d.evidence[s.id].images.map(async id => h('img', { alt: '프롬프트 캡처', src: await fileDataUrl(id).catch(() => '') }))))) : null)));
         const sc = h('div', { class: 'row small muted', style: { marginBottom: '8px' } }, badge(d.status === 'submitted' ? '제출 완료' : '작성 중', d.status === 'submitted' ? 'ok' : ''), '마지막 저장 ' + fmtTime(d.savedAt), d.beat ? '· 마지막 신호 ' + Math.round((d.serverNow - d.beat.t) / 1000) + '초 전' : '', d.beat && d.beat.away ? badge('이탈 중', 'bad') : null, '· 차감 합계 −' + d.deduct.total + '점');
         mount(body, sc, h('h3', null, '이탈 사건'), events, h('h3', { style: { marginTop: '14px' } }, '작성 내용 (읽기 전용)'), stages);
@@ -79,9 +87,9 @@ export async function studentModal(aid, sid, hooks = {}) {
     await p;
   }
 
-export function openLive(aid) {
+export function openLive(aid, team) {
   let cls = 'all'; try { cls = sessionStorage.getItem('sh_cls') || 'all'; } catch (e) { }
-  const w = window.open(location.origin + location.pathname + '#/live/' + aid + (/^\d{2}$/.test(cls) ? '/' + cls : ''), 'live-' + aid, 'popup=yes,width=1360,height=860');
+  const w = window.open(location.origin + location.pathname + '#/' + (team ? 'livet' : 'live') + '/' + aid + (/^\d{2}$/.test(cls) ? '/' + cls : ''), 'live-' + aid, 'popup=yes,width=1360,height=860');
   if (!w) toast('팝업이 차단됐어요. 주소창의 팝업 허용을 눌러 주세요.', 'bad');
   else w.focus();
 }

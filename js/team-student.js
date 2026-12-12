@@ -1,4 +1,4 @@
-import { h, mount, toast, modal, confirmBox, promptBox, loadingEl, badge, ring, confetti, fmtDate, debounce, download } from './ui.js';
+import { h, mount, toast, modal, confirmBox, promptBox, loadingEl, badge, ring, confetti, fmtDate, debounce, download, safeLink } from './ui.js';
 import { rpc, rpcSWR, uploadFile, fileDataUrl, fileBlob } from './api.js';
 import { domToPdf } from './files.js';
 import { getUser } from './main.js';
@@ -165,10 +165,17 @@ export async function teamView(root, aid, pageId) {
       perm.byLeader ? h('div', { class: 'note warn' }, '🧐 조장 점검 모드: 팀원의 오류를 고칠 수 있어요. 수정한 사람 표시가 남아요.') : null,
       !perm.ok ? h('div', { class: 'note' }, perm.why) : null);
     if (!p.fields.length) wrap.append(h('div', { class: 'note warn' }, '이 역할의 프로젝트 과제가 아직 준비되지 않았어요. 선생님이 과제를 올리면 여기에 나타나요.'));
+    let leadHead = false;
     p.fields.forEach(f => {
       const key = p.id + '.' + f.id, cur = t.fields[key] || { v: '', ver: 0 };
-      const ta = h('textarea', { rows: 5, maxlength: 8000, disabled: !perm.ok, spellcheck: 'false', placeholder: f.hint || '' }, cur.v);
+      const can = perm.ok && (!f.leaderOnly || t.iAmLeader);   // 🧐 조장 점검 칸은 조장만 쓴다
+      let ta;
+      if (f.type === 'select') { ta = h('select', { disabled: !can }, h('option', { value: '' }, '선택하세요'), (f.options || []).map(o => h('option', { value: o }, o))); ta.value = cur.v; }
+      else if (f.type === 'url') ta = h('input', { class: 'input', type: 'url', inputmode: 'url', maxlength: 500, disabled: !can, spellcheck: 'false', placeholder: f.hint || 'https://…', value: cur.v });
+      else ta = h('textarea', { rows: 5, maxlength: 8000, disabled: !can, spellcheck: 'false', placeholder: f.hint || '' }, cur.v);
       const who = h('div', { class: 'who' });
+      const linkBox = f.type === 'url' ? h('div', { class: 'small', style: { margin: '4px 0' } }) : null;
+      const paintLink = () => { if (!linkBox) return; const v = String(ta.value || '').trim(); linkBox.replaceChildren(...(/^https:\/\/\S+$/i.test(v) ? [safeLink(v, '🔗 새 창에서 열어 보기')] : [])); };
       const meta = { ta, who, ver: cur.ver, dirty: false, key, p, f };
       refs[key] = meta;
       const save = debounce(async () => {
@@ -182,12 +189,16 @@ export async function teamView(root, aid, pageId) {
           } else { meta.ver = r.ver; meta.dirty = false; who.textContent = '✔ 저장됨'; }
         } catch (e) { who.textContent = '⚠ ' + e.message; }
       }, 1200);
-      ta.addEventListener('input', () => { meta.dirty = true; who.textContent = '✎ 입력 중…'; save(); sendPresence(p.id, f.id); });
+      const onEdit = () => { meta.dirty = true; who.textContent = '✎ 입력 중…'; paintLink(); save(); sendPresence(p.id, f.id); };
+      ta.addEventListener('input', onEdit); if (f.type === 'select') ta.addEventListener('change', onEdit);
+      ta.addEventListener('sh-sync', paintLink);
       ta.addEventListener('focus', () => { focusKey = key; sendPresence(p.id, f.id); clearInterval(presT); presT = setInterval(() => sendPresence(p.id, f.id), 6000); });
       ta.addEventListener('blur', () => { if (focusKey === key) focusKey = null; clearInterval(presT); save.flush(); });
-      wrap.append(h('div', { class: 'field' + (perm.ok ? '' : ' locked') }, h('label', { class: 'lbl' }, f.label), ta, who));
+      if (f.leaderOnly && !leadHead) { leadHead = true; wrap.append(h('h3', { class: 'lead-head' }, '🧐 조장 점검 ', h('span', { class: 'muted small' }, t.iAmLeader ? '(조장인 내가 쓰는 칸이에요)' : '(조장만 쓸 수 있어요. 담당 학생은 조장의 점검 결과를 읽어요)'))); }
+      paintLink();
+      wrap.append(h('div', { class: 'field' + (can ? '' : ' locked') + (f.leaderOnly ? ' lead-field' : '') }, h('label', { class: 'lbl' }, f.label, f.required ? ' ' : '', f.required ? badge('필수', 'warn') : null), ta, linkBox, who, f.attach ? fieldFilesBox(p, f, can) : null));
     });
-    if (!p.open) wrap.append(filesBox(p, perm));
+    if (!p.open && !p.fields.some(f => f.attach)) wrap.append(filesBox(p, perm));   // 문항 아래에 올리는 칸이 없는 페이지만 맨 아래에 모아서 올림
     paintPresence();
     return wrap;
   }
@@ -204,9 +215,32 @@ export async function teamView(root, aid, pageId) {
   function patchFromPoll() {
     for (const m of Object.values(refs)) {
       const cur = st.myTeam.fields[m.key];
-      if (cur && cur.ver > m.ver && document.activeElement !== m.ta && !m.dirty) { m.ta.value = cur.v; m.ver = cur.ver; }
+      if (cur && cur.ver > m.ver && document.activeElement !== m.ta && !m.dirty) { m.ta.value = cur.v; m.ver = cur.ver; m.ta.dispatchEvent(new Event('sh-sync')); }
     }
     paintPresence();
+  }
+  // 문항 바로 아래에 캡처·그림 파일 올리기(맨 마지막에 몰아서 올리지 않음)
+  function fieldFilesBox(p, f, can) {
+    const list = h('div', { class: 'thumbs' });
+    const mine = () => ((st.myTeam.pageFiles || {})[p.id] || []).filter(x => x.field === f.id);
+    const countEl = h('span', { class: 'muted small' });
+    async function draw() {
+      const files = mine(); countEl.textContent = files.length ? files.length + '개 올림 (최대 4개)' : '아직 올린 파일이 없어요';
+      const items = [];
+      for (const fl of files) {
+        const del = can ? h('button', { class: 'btn sm', 'aria-label': '이 파일 빼기', onclick: async () => { try { await rpc('tmDetach', { aid, page: p.id, fileId: fl.id }); st = await rpc('tmPoll', { aid }); draw(); } catch (e) { toast(e.message, 'bad'); } } }, '✕ 빼기') : null;
+        if (/^image\//.test(fl.mime)) { let src = ''; try { src = await fileDataUrl(fl.id); } catch (e) { } items.push(h('div', null, h('img', { alt: fl.name, src }), h('div', { class: 'small muted' }, fl.by), del)); }
+        else items.push(h('div', null, h('div', { class: 'small' }, '📄 ' + fl.name), h('div', { class: 'small muted' }, fl.by), del));
+      }
+      mount(list, ...items);
+    }
+    const inp = h('input', { type: 'file', accept: 'image/*,application/pdf', disabled: !can, 'aria-label': '캡처·파일 올리기', onchange: async () => {
+      const file = inp.files[0]; if (!file) return;
+      try { const r = await uploadFile(file, { kind: 'teamfile', aid, team: st.myTeam.id }); await rpc('tmAttach', { aid, page: p.id, fileId: r.id, field: f.id }); toast('이 문항에 파일을 붙였어요 📎', 'ok'); st = await rpc('tmPoll', { aid }); draw(); } catch (e) { toast(e.message, 'bad'); }
+      inp.value = '';
+    } });
+    draw();
+    return h('div', { class: 'attach-box', style: { margin: '6px 0' } }, h('div', { class: 'row small' }, h('b', null, '📎 이 문항의 캡처·파일'), countEl), inp, list);
   }
   function filesBox(p, perm) {
     const files = (st.myTeam.pageFiles || {})[p.id] || [];
@@ -240,8 +274,13 @@ export async function teamView(root, aid, pageId) {
     const node = h('div', { class: forPdf ? 'report-doc' : 'report-doc-view' }, h('h1', null, st.title + ' — ' + t.area + ' 팀 보고서'), h('p', null, '팀 ' + t.id + ' · 팀원 ' + t.members.map(m => m + '(' + ((t.roles[m] || []).map(roleName).join('·') || '-') + ')').join(', ')));
     for (const p of t.pages) {
       node.append(h('h2', null, p.title));
-      for (const f of p.fields) node.append(h('div', { class: 'qa' }, h('b', null, f.label), h('pre', null, (t.fields[p.id + '.' + f.id] || {}).v || '(작성 안 함)')));
-      for (const f of (t.pageFiles || {})[p.id] || []) if (/^image\//.test(f.mime)) { try { node.append(h('img', { class: 'report-img', src: await fileDataUrl(f.id), alt: f.name })); } catch (e) { } } else node.append(h('p', null, '첨부 파일: ' + f.name));
+      for (const f of p.fields) {
+        const v = (t.fields[p.id + '.' + f.id] || {}).v || ''; const fl = ((t.pageFiles || {})[p.id] || []).filter(x => x.field === f.id);
+        if (f.optional && !v.trim() && !fl.length) continue;
+        node.append(h('div', { class: 'qa' }, h('b', null, f.label), h('pre', null, v || '(작성 안 함)')));
+        for (const x of fl) if (/^image\//.test(x.mime)) { try { node.append(h('img', { class: 'report-img', src: await fileDataUrl(x.id), alt: x.name })); } catch (e) { } } else node.append(h('p', null, '첨부 파일: ' + x.name));   // 그 문항 바로 아래에 그림 그대로
+      }
+      for (const f of ((t.pageFiles || {})[p.id] || []).filter(x => !x.field)) if (/^image\//.test(f.mime)) { try { node.append(h('img', { class: 'report-img', src: await fileDataUrl(f.id), alt: f.name })); } catch (e) { } } else node.append(h('p', null, '첨부 파일: ' + f.name));
     }
     return node;
   }

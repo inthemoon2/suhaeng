@@ -233,10 +233,29 @@ async function tTasks(a, aid, redraw) {
       h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, '📝 프로젝트 기획 (모든 팀원)'), cfg.planFields.map(f => h('div', { class: 'q' }, h('div', null, f.label), h('div', { class: 'muted small' }, f.hint || '')))),
       cfg.roles.map(r => { const rt = cfg.roleTasks[r.id] || { tasks: [] }; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 활동지'), rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + t.prompt), h('textarea', { rows: 2, disabled: true, placeholder: t.hint || '' }))) : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.')); })] });
   }
+  // 캡처·그림 같은 파일을 문항 바로 아래에 올려야 하는 문항인지(교사가 고르지 않았으면 문구로 짐작)
+  const attachGuess = t => t.attach != null ? !!t.attach : /캡처|캡쳐|스크린샷|화면|그래프|그림|사진|첨부/.test((t.prompt || '') + (t.hint || ''));
+  const taskRow = (rt, t, i, moveCtl) => h('div', { class: 'q' + (t.leaderOnly ? ' lead-q' : ''), style: { margin: '6px 0' } },
+    h('div', { class: 'row' }, h('textarea', { rows: 2, class: 'grow', placeholder: t.leaderOnly ? '조장 점검 칸 제목 예) (조장) 코랩 실행 점검 결과' : '과제 내용', onInput: e => t.prompt = e.target.value }, t.prompt), h('input', { class: 'input', style: { width: '200px' }, placeholder: '힌트', value: t.hint || '', onInput: e => t.hint = e.target.value }), moveCtl(rt.tasks, i, 'tasks'), h('button', { class: 'btn sm danger', onclick: () => { rt.tasks.splice(i, 1); drawEditor(); } }, '✕')),
+    h('div', { class: 'row small', style: { marginTop: '4px' } },
+      h('select', { 'aria-label': '칸 종류', onchange: e => { t.type = e.target.value; drawEditor(); } }, [['text', '서술 칸'], ['url', '링크(URL) 칸'], ['select', '선택 칸']].map(([v, l]) => h('option', { value: v, selected: (t.type || 'text') === v }, l))),
+      t.type === 'select' ? h('input', { class: 'input grow', placeholder: '선택지를 쉼표로 구분 예) 오류 없이 정상 실행됨, 오류가 있어 수정함', value: (t.options || []).join(', '), onInput: e => { t.options = e.target.value.split(',').map(x => x.trim()).filter(Boolean); } }) : null,
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!t.required, onchange: e => { t.required = e.target.checked; } }), ' 필수'),
+      h('label', { class: 'chk', title: '학생이 이 문항 바로 아래에 캡처·그림 파일을 올릴 수 있어요(보고서에는 그림 그대로 들어가요)' }, h('input', { type: 'checkbox', checked: attachGuess(t), onchange: e => { t.attach = e.target.checked; } }), ' 📎 캡처·파일 첨부'),
+      h('label', { class: 'chk', title: '체크하면 조장만 쓸 수 있는 점검 칸이 돼요' }, h('input', { type: 'checkbox', checked: !!t.leaderOnly, onchange: e => { t.leaderOnly = e.target.checked; drawEditor(); } }), ' 🧐 조장만 작성(점검 칸)')));
+  const addColab = (rt, role) => {
+    rt.tasks.push(
+      { prompt: role.name + ' 코랩 파일 링크 (구글 드라이브, 공유: 링크가 있는 모든 사용자)', hint: 'https://colab.research.google.com/…', type: 'url', required: true },
+      { prompt: '(조장) 코랩 실행 점검 결과', hint: '조장이 이 파일을 코랩에서 직접 열어 실행해 보고 골라요.', type: 'select', options: ['오류 없이 정상 실행됨', '오류가 있어 수정함', '수정이 필요해 담당자에게 요청함'], leaderOnly: true },
+      { prompt: '(조장) 발견한 오류와 수정한 내용', hint: '어떤 오류가 났고 어떻게 고쳤는지 적어요. 오류가 없었다면 "오류 없음"이라고 적어요.', leaderOnly: true },
+      { prompt: '(조장) 수정이 끝난 코랩 파일 링크 (다음 역할에게 전달)', hint: 'https://colab.research.google.com/…', type: 'url', leaderOnly: true });
+    drawEditor();
+  };
   function drawEditor() {
     drawOverview();
     mount(box,
       h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, '기획 페이지 칸 (모든 팀원이 함께 작성)'), cfg.planFields.map((f, i) => h('div', { class: 'row', style: { marginBottom: '6px' } }, h('input', { class: 'input grow', value: f.label, onInput: e => f.label = e.target.value }), h('input', { class: 'input grow', value: f.hint, placeholder: '힌트', onInput: e => f.hint = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { cfg.planFields.splice(i, 1); drawEditor(); } }, '✕'))), h('button', { class: 'btn sm', onclick: () => { cfg.planFields.push({ id: 'pf' + Math.random().toString(36).slice(2, 5), label: '새 칸', hint: '' }); drawEditor(); } }, '+ 칸 추가')),
+      h('div', { class: 'card', style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('div', null, h('b', null, '🧐 조장 점검 칸'), h('div', { class: 'muted small' }, '조장이 팀원이 한 내용(코랩 실행 결과 등)을 점검하는 칸이에요. 켜 두면 조장이 아닌 역할의 활동지 끝에 [점검 결과 선택·오류와 수정 내용·(링크 칸이 있으면) 수정 후 링크]가 자동으로 붙어요. 아래에서 직접 만든 조장 점검 칸이 있는 역할에는 붙지 않아요.')), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.leaderCheck !== false, onchange: async e => { try { cfg.leaderCheck = e.target.checked; await saveTeam(aid, { leaderCheck: cfg.leaderCheck }); toast(cfg.leaderCheck ? '조장 점검 칸을 켰어요' : '조장 점검 칸을 껐어요', 'ok'); } catch (er) { toast(er.message, 'bad'); } } }), ' 자동 추가'))),
       cfg.roles.map(r => {
         const rt = cfg.roleTasks[r.id] = cfg.roleTasks[r.id] || { tasks: [], quiz: [] };
         // 문항 순서 바꾸기(▲▼)와 다른 역할로 옮기기
@@ -246,8 +265,11 @@ async function tTasks(a, aid, redraw) {
           cfg.roles.length > 1 ? h('select', { class: 'sm', 'aria-label': '다른 역할로 옮기기', onchange: e => { const to = e.target.value; if (!to) return; const [x] = arr.splice(i, 1); (cfg.roleTasks[to] = cfg.roleTasks[to] || { tasks: [], quiz: [] })[kind].push(x); drawEditor(); } }, h('option', { value: '' }, '역할 이동…'), cfg.roles.filter(x => x.id !== r.id).map(x => h('option', { value: x.id }, x.name))) : null];
         return h('div', { class: 'card', id: 'rolecard-' + r.id, style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('h3', null, r.name, r.leader ? ' ' : '', r.leader ? badge('조장', 'warn') : null, ' ', sameRT(r.id) ? badge('저장됨', 'ok') : badge('✎ 수정됨 · 저장 전', 'warn')), h('div', { class: 'row' }, h('button', { class: 'btn sm primary', title: '이 역할의 문항만 저장해요(다른 역할의 저장 전 수정은 그대로 남아요)', onclick: () => saveRole(r.id) }, '💾 이 역할 과제 저장'), h('button', { class: 'btn sm', title: '저장하지 않은 수정을 버리고 마지막 저장 상태로 돌아가요', disabled: sameRT(r.id), onclick: () => { cfg.roleTasks[r.id] = JSON.parse(JSON.stringify(savedRT[r.id] || { tasks: [], quiz: [] })); drawEditor(); } }, '↩ 되돌리기'))),
           h('details', { open: true, class: 'note', style: { margin: '6px 0 10px' } }, h('summary', null, h('b', null, '🧑‍🏫 이 역할 가이드 (교사용)')), r.tguide ? h('pre', { class: 'small', style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: '4px 0' } }, r.tguide) : h('p', { class: 'muted small' }, '교사용 가이드가 아직 없어요. [팀·역할] 탭에서 ✨ 안내 쓰기를 눌러 만들 수 있어요.'), h('div', { class: 'small muted' }, '학생에게 보이는 안내: ', r.guide ? r.guide.replace(/\n/g, ' ').slice(0, 140) + (r.guide.length > 140 ? '…' : '') : '(없음)')),
-          h('b', null, '📝 프로젝트 과제 (이 역할 담당 학생이 수행·작성)'), rt.tasks.map((t, i) => h('div', { class: 'row', style: { margin: '6px 0' } }, h('textarea', { rows: 2, class: 'grow', onInput: e => t.prompt = e.target.value }, t.prompt), h('input', { class: 'input', style: { width: '200px' }, placeholder: '힌트', value: t.hint || '', onInput: e => t.hint = e.target.value }), moveCtl(rt.tasks, i, 'tasks'), h('button', { class: 'btn sm danger', onclick: () => { rt.tasks.splice(i, 1); drawEditor(); } }, '✕'))),
-          h('button', { class: 'btn sm', onclick: () => { rt.tasks.push({ prompt: '', hint: '' }); drawEditor(); } }, '+ 문항'),
+          h('b', null, '📝 프로젝트 과제 (이 역할 담당 학생이 수행·작성)'), rt.tasks.map((t, i) => taskRow(rt, t, i, moveCtl)),
+          h('div', { class: 'row', style: { marginTop: '6px' } },
+            h('button', { class: 'btn sm', onclick: () => { rt.tasks.push({ prompt: '', hint: '' }); drawEditor(); } }, '+ 서술 문항'),
+            h('button', { class: 'btn sm', title: '코랩·구글 드라이브 같은 파일 링크를 올리는 칸', onclick: () => { rt.tasks.push({ prompt: '', hint: 'https://colab.research.google.com/…', type: 'url' }); drawEditor(); } }, '+ 🔗 링크(URL) 칸'),
+            h('button', { class: 'btn sm hot', title: '코랩 링크 칸과 조장 점검 칸(실행 점검 결과·오류와 수정 내용·수정 후 링크)을 한 번에 만들어요', onclick: () => { addColab(rt, r); } }, '+ 🧪 코랩 링크 + 조장 점검 칸')),
 );
       }));
   }

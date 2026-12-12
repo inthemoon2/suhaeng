@@ -208,3 +208,8 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--bg)
 .q.moved { animation: movedFlash 1.5s ease-out; }
 @keyframes movedFlash { 0% { background: rgba(0, 117, 74, .22); } 100% { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .q.moved { animation: none; outline: 2px solid var(--c1, #00754A); } }
+
+/* 조장 점검 칸 */
+.lead-head { margin: 18px 0 4px; }
+.field.lead-field { border-left: 4px solid var(--c2); padding-left: 12px; background: color-mix(in srgb, var(--green-light) 40%, transparent); border-radius: 8px; }
+.q.lead-q { border-left: 4px solid var(--c2); padding-left: 10px; }

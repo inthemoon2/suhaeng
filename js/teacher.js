@@ -13,14 +13,24 @@ export async function homeView(root) {
     students === 0 ? h('div', { class: 'note warn' }, '먼저 ', h('a', { href: '#/roster' }, '학생 명단'), '(엑셀)을 올려 주세요. 학번만 올리면 돼요.') : null,
     h('div', { class: 'card', style: { margin: '16px 0' } }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', { class: 'lbl', style: { margin: 0 } }, '학기 이름'), term), h('button', { class: 'btn', onclick: async () => { try { await rpc('cfgSave', { term: term.value }); toast('저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장'))),
     h('div', { class: 'grid g2' },
-      assessments.map(a => {
+      assessments.filter(a => !a.archived).map(a => {
         const ti = TYPE_INFO[a.type];
         return h('div', { class: 'card hover', style: { '--acc': ti.color }, onclick: () => { location.hash = '#/a/' + a.id; } },
           h('div', { class: 'row' }, h('div', { class: 'type-badge' }, ti.icon), h('div', { class: 'grow' }, h('h3', null, a.title), h('div', { class: 'row' }, badge(ti.name), badge(a.status === 'open' ? '진행 중' : a.status === 'draft' ? '준비 중' : '마감', a.status === 'open' ? 'ok' : a.status === 'draft' ? 'warn' : ''), a.released ? badge('결과 공개', 'info') : null))),
           h('div', { class: 'row sp', style: { marginTop: '10px' } }, h('span', { class: 'muted' }, a.type === 'team' ? '팀 프로젝트' : '제출 ' + a.submitted + ' / 시작 ' + a.started + ' · ' + a.points + '점'),
-            h('span', { class: 'row' }, a.type !== 'team' ? [h('button', { class: 'btn sm hot', title: '별도 창에서 이탈·복붙을 한눈에 보고 관리해요', onclick: e => { e.stopPropagation(); openLive(a.id); } }, '🖥 실시간 모니터'), h('a', { class: 'btn sm', href: '#/a/' + a.id + '/grade', onclick: e => e.stopPropagation() }, '📝 채점')] : null)));
+            h('span', { class: 'row' }, a.type !== 'team' ? [h('button', { class: 'btn sm hot', title: '별도 창에서 이탈·복붙을 한눈에 보고 관리해요', onclick: e => { e.stopPropagation(); openLive(a.id); } }, '🖥 실시간 모니터'), h('a', { class: 'btn sm', href: '#/a/' + a.id + '/grade', onclick: e => e.stopPropagation() }, '📝 채점')] : h('button', { class: 'btn sm hot', title: '별도 창에서 팀별로 지금 누가 무엇을 쓰고 있는지 봐요', onclick: e => { e.stopPropagation(); openLive(a.id, true); } }, '🖥 팀 작성 화면'),
+              h('button', { class: 'btn sm danger', title: '이 수행평가를 목록에서 삭제해요(복원할 수 있어요)', 'aria-label': a.title + ' 삭제', onclick: async e => { e.stopPropagation(); await deleteAssess(a, root); } }, '🗑 삭제'))));
       }),
-      h('div', { class: 'card hover', style: { '--acc': 'var(--c4)', borderStyle: 'dashed', display: 'grid', placeItems: 'center', minHeight: '150px' }, onclick: createFlow }, h('div', { class: 'center' }, h('div', { style: { fontSize: '40px' } }, '➕'), h('b', null, '새 수행평가 추가'), h('div', { class: 'muted small' }, '원하는 만큼 추가할 수 있어요')))));
+      h('div', { class: 'card hover', style: { '--acc': 'var(--c4)', borderStyle: 'dashed', display: 'grid', placeItems: 'center', minHeight: '150px' }, onclick: createFlow }, h('div', { class: 'center' }, h('div', { style: { fontSize: '40px' } }, '➕'), h('b', null, '새 수행평가 추가'), h('div', { class: 'muted small' }, '원하는 만큼 추가할 수 있어요')))),
+    assessments.some(a => a.archived) ? h('details', { class: 'card', style: { marginTop: '16px' } }, h('summary', null, h('b', null, '🗑 삭제한 수행평가 (' + assessments.filter(a => a.archived).length + ')'), h('span', { class: 'muted small' }, ' · 눌러서 펼치면 복원할 수 있어요')),
+      assessments.filter(a => a.archived).map(a => h('div', { class: 'row sp', style: { margin: '8px 0' } }, h('span', null, TYPE_INFO[a.type].icon + ' ' + a.title, ' ', h('span', { class: 'muted small' }, '제출 ' + a.submitted + ' / 시작 ' + a.started)),
+        h('button', { class: 'btn sm', onclick: async () => { try { await rpc('assessRestore', { aid: a.id }); toast('복원했어요', 'ok'); homeView(root); } catch (e) { toast(e.message, 'bad'); } } }, '↩ 복원')))) : null);
+}
+// 삭제 = 목록에서 치우기. 답안·채점 기록은 남아서 복원할 수 있고, 학생 화면·성적·세특·미참여 집계에서는 빠져요.
+async function deleteAssess(a, root) {
+  const ok = await confirmBox('「' + a.title + '」을(를) 삭제할까요? 학생 화면과 전체 성적·세특·미참여 집계에서 빠져요.' + (a.started ? ' (지금까지 ' + a.started + '명이 시작했고 ' + a.submitted + '명이 제출했어요)' : '') + ' 학생 답안과 채점 기록은 저장소에 남아 있어서, 아래쪽 "삭제한 수행평가"에서 다시 복원할 수 있어요.', '삭제하기', 'danger');
+  if (!ok) return;
+  try { await rpc('assessDelete', { aid: a.id }); toast('삭제했어요. 아래쪽에서 복원할 수 있어요.', 'ok'); homeView(root); } catch (e) { toast(e.message, 'bad'); }
 }
 async function createFlow() {
   let type = null;

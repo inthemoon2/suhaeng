@@ -125,12 +125,13 @@ export async function attemptView(root, aid) {
   }
 
   // ── 저장 ──
+  let photoDirty = {};
   const doSave = async () => {
-    if (!view || view.status !== 'working' || (!Object.keys(dirty).length && !evDirty)) return;
-    const answers = dirty, evidence = evDirty ? { [evDirty.stage]: evDirty.data } : undefined;
-    dirty = {}; const ev0 = evDirty; evDirty = null;
-    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); adoptDeadline(r.deadline); }
-    catch (e) { Object.assign(dirty, answers, dirty); if (!evDirty) evDirty = ev0; setSave('⚠ 저장 실패: ' + e.message); if (e.code === 'TIME') toast(e.message, 'bad'); }
+    if (!view || view.status !== 'working' || (!Object.keys(dirty).length && !evDirty && !Object.keys(photoDirty).length)) return;
+    const answers = dirty, evidence = evDirty ? { [evDirty.stage]: evDirty.data } : undefined, photos = photoDirty;
+    dirty = {}; photoDirty = {}; const ev0 = evDirty; evDirty = null;
+    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence, photos }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); adoptDeadline(r.deadline); }
+    catch (e) { Object.assign(dirty, answers, dirty); Object.assign(photoDirty, photos, photoDirty); if (!evDirty) evDirty = ev0; setSave('⚠ 저장 실패: ' + e.message); if (e.code === 'TIME') toast(e.message, 'bad'); }
   };
   const saveSoon = debounce(doSave, 1500);
   async function flushSave() { saveSoon.cancel(); await doSave(); }
@@ -168,11 +169,31 @@ export async function attemptView(root, aid) {
   function qInput(q) {
     const cur = view.answers[q.id] != null ? view.answers[q.id] : '';
     const onIn = v => { view.answers[q.id] = v; dirty[q.id] = v; setSave('입력 중…'); saveSoon(); };
-    if (q.type === 'mcq') return h('div', null, (q.choices || []).map((c, i) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: q.id, checked: String(cur) === String(i), onchange: () => onIn(String(i)) }), c)));
+    const withPhoto = node => q.photo ? h('div', null, node, photoBox(q)) : node;
+    if (q.type === 'mcq') return withPhoto(h('div', null, (q.choices || []).map((c, i) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: q.id, checked: String(cur) === String(i), onchange: () => onIn(String(i)) }), c))));
     const el = q.type === 'short' ? h('input', { class: 'input', value: cur, maxlength: 300, autocomplete: 'off', spellcheck: 'false' }) : h('textarea', { rows: 7, maxlength: 8000, spellcheck: 'false', autocomplete: 'off' }, cur);
     const cnt = h('span', { class: 'muted small' }, (cur.length || 0) + '자');
     el.addEventListener('input', () => { cnt.textContent = el.value.length + '자'; onIn(el.value); });
-    return h('div', null, el, q.type === 'long' ? cnt : null);
+    return withPhoto(h('div', null, el, q.type === 'long' ? cnt : null));
+  }
+  // 📷 문항 바로 아래에 사진(캡처·풀이 사진) 올리기 — 문항당 3장
+  function photoBox(q) {
+    view.photos = view.photos || {};
+    const ids = () => view.photos[q.id] = view.photos[q.id] || [];
+    const list = h('div', { class: 'thumbs' }), count = h('span', { class: 'muted small' });
+    const push = () => { photoDirty[q.id] = ids().slice(); setSave('입력 중…'); saveSoon(); };
+    async function draw() {
+      count.textContent = ids().length ? ids().length + '장 올림 (최대 3장)' : '아직 올린 사진이 없어요';
+      mount(list, await Promise.all(ids().map(async id => h('div', null, h('img', { alt: '문항 ' + q.id + ' 사진', src: await fileDataUrl(id).catch(() => '') }), h('br'), h('button', { class: 'btn sm', 'aria-label': '이 사진 빼기', onclick: () => { view.photos[q.id] = ids().filter(x => x !== id); push(); draw(); } }, '✕ 빼기')))));
+    }
+    const file = h('input', { type: 'file', accept: 'image/*', 'aria-label': '이 문항에 올릴 사진', onchange: async () => {
+      const f = file.files[0]; if (!f) return;
+      if (ids().length >= 3) { file.value = ''; return toast('사진은 문항마다 3장까지 올릴 수 있어요.', 'bad'); }
+      try { const r = await uploadFile(f, { kind: 'qphoto', aid }); ids().push(r.id); push(); await draw(); toast('사진을 올렸어요 📷', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+      file.value = '';
+    } });
+    draw();
+    return h('div', { class: 'attach-box', style: { margin: '8px 0' } }, h('div', { class: 'row small' }, h('b', null, '📷 이 문항의 사진'), count), file, list);
   }
   function evidencePanel(stage) {
     const ev = (view.evidence[stage.id] = view.evidence[stage.id] || { links: [], prompt: '', note: '', images: [] });
@@ -233,7 +254,18 @@ export async function attemptView(root, aid) {
         if (from.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 종료', hint: '마치면 이전 문제는 다시 수정할 수 없어요.' }); if (pw == null) { busy = false; return; } body.pwEnd = pw; }
         if (dest.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 시작' }); if (pw == null) { busy = false; return; } body.pwStart = pw; }
       }
-      const r = await rpc('attemptNav', body);
+      // 다음 단계는 미리 볼 수 없게 숨겨 두어서 AI 구간인지 화면이 모를 수 있어요 → 서버가 비밀번호가 필요하다고 하면 그때 입력칸을 띄워요
+      let r;
+      for (let tries = 0; tries < 3 && !r; tries++) {
+        try { r = await rpc('attemptNav', body); }
+        catch (e) {
+          const key = e.need === 'start' ? 'pwStart' : e.need === 'end' ? 'pwEnd' : null;
+          if (!key || body[key] != null) throw e;   // 이미 입력했는데 틀렸으면 그대로 알려요
+          const pw = await promptBox(e.need === 'start' ? '생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)' : '생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: e.need === 'start' ? '🔑 AI 구간 시작' : '🔑 AI 구간 종료', hint: e.need === 'start' ? '' : '마치면 이전 문제는 다시 수정할 수 없어요.' });
+          if (pw == null) { busy = false; draw(); return; }
+          body[key] = pw;
+        }
+      }
       setView(r.view); await applyMode();
     } catch (e) { toast(e.message, 'bad'); }
     busy = false; draw(); window.scrollTo(0, 0);
@@ -258,11 +290,12 @@ export async function attemptView(root, aid) {
     const node = h('div', { class: 'report-doc offscreen' }, h('h1', null, d.title), h('p', null, '학번 ' + d.sid + ' · 제출 ' + new Date().toLocaleString('ko-KR')));
     for (const s of d.stages) {
       node.append(h('h2', null, s.title + (s.mode === 'ai' ? ' (생성형 AI 활용 구간)' : '')));
-      s.questions.forEach((q, i) => {
+      for (const [i, q] of s.questions.entries()) {
         let ans = d.answers[q.id] || '(무응답)';
         if (q.type === 'mcq') ans = q.choices && q.choices[Number(ans)] != null ? (Number(ans) + 1) + '번. ' + q.choices[Number(ans)] : '(무응답)';
         node.append(h('div', { class: 'qa' }, h('b', null, 'Q' + (i + 1) + '. ' + q.prompt + ' (' + q.points + '점)'), h('pre', null, ans)));
-      });
+        for (const id of (d.photos || {})[q.id] || []) { try { node.append(h('img', { src: await fileDataUrl(id), alt: '문항 ' + (i + 1) + ' 사진' })); } catch (er) { } }   // 사진은 이 문항 바로 아래에 그림 그대로
+      }
       const e = d.evidence[s.id];
       if (e) {
         node.append(h('div', { class: 'qa' }, h('b', null, '생성형 AI 활용 기록'), h('pre', null, '공유 링크: ' + (e.links.join(', ') || '없음') + '\n핵심 프롬프트: ' + (e.prompt || '없음') + (e.note ? '\n검토 메모: ' + e.note : ''))));
@@ -283,6 +316,15 @@ export async function attemptView(root, aid) {
   return cleanup;
 }
 
+
+// 📷 문항에 올린 사진 보여 주기(사진은 비동기로 채워요)
+function photoThumbs(ids) {
+  if (!ids || !ids.length) return null;
+  const box = h('div', { class: 'thumbs' });
+  ids.forEach(async id => { box.append(h('img', { class: 'report-img', alt: '문항에 올린 사진', src: await fileDataUrl(id).catch(() => '') })); });
+  return box;
+}
+
 // ───────────────── 결과(보고서 + 채점 + 피드백) ─────────────────
 export async function resultView(root, aid) {
   const r = await rpc('myResult', { aid });
@@ -296,7 +338,7 @@ export async function resultView(root, aid) {
     r.feedback ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '💬 피드백'), h('p', { style: { whiteSpace: 'pre-wrap' } }, r.feedback)) : null,
     h('h2', { style: { marginTop: '22px' } }, '📄 내 보고서와 채점'),
     r.items.map((q, i) => h('div', { class: 'q' }, h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), h('span', { class: 'row' }, q.changed ? badge('선생님 조정', 'info') : null, badge(q.score + ' / ' + q.points + '점', q.score >= q.points * .8 ? 'ok' : q.score < q.points * .5 ? 'bad' : 'warn'))),
-      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), q.areas ? h('div', { class: 'tbl-wrap', style: { margin: '6px 0' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '평가 영역'), h('th', { class: 'num' }, '점수'))), h('tbody', null, q.areas.map(a => h('tr', null, h('td', null, a.name), h('td', { class: 'num' }, a.score + ' / ' + a.points)))))) : null, q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), photoThumbs(q.photos), q.areas ? h('div', { class: 'tbl-wrap', style: { margin: '6px 0' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '평가 영역'), h('th', { class: 'num' }, '점수'))), h('tbody', null, q.areas.map(a => h('tr', null, h('td', null, a.name), h('td', { class: 'num' }, a.score + ' / ' + a.points)))))) : null, q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
     evBlocks,
     h('div', { class: 'row', style: { marginTop: '14px' } }, r.pdfId ? h('button', { class: 'btn', onclick: async () => { const f = await fileBlob(r.pdfId); download('내_답안.pdf', f.blob); } }, '📄 제출한 답안 PDF') : null));
 }

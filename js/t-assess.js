@@ -179,6 +179,7 @@ async function editTab(data) {
       q.type === 'mcq' ? F('보기 (한 줄에 하나)', h('textarea', { rows: 4, onInput: e => q.choices = e.target.value.split('\n').filter(x => x.trim()) }, (q.choices || []).join('\n'))) : null,
       F(q.type === 'mcq' ? '정답(보기 글자 그대로)' : '정답·핵심 요소 (AI 채점 기준)', h('textarea', { rows: 2, onInput: e => q.answerKey = e.target.value }, q.answerKey || '')),
       q.type !== 'mcq' ? F('채점 기준(수준별)', h('textarea', { rows: 2, onInput: e => q.rubric = e.target.value }, q.rubric || '')) : null,
+      h('label', { class: 'chk', title: '켜면 학생이 이 문항 바로 아래에서 사진(캡처·풀이 사진)을 올려요. 사진은 PDF에 그림 그대로 들어가고 채점 화면에서 볼 수 있어요.' }, h('input', { type: 'checkbox', checked: !!q.photo, onchange: e => { q.photo = e.target.checked ? true : undefined; } }), ' 📷 이 문항에 사진 입력 칸 넣기 (학생이 사진을 올려요)'),
       q.type !== 'mcq' ? F('평가 영역별 배점 (선택)', critBox, '평가계획에 영역(내용·논리·표현 등)이 있으면 넣어요. 채점 화면에 영역별 점수가 나오고, 영역별로 자동 채점·교사 수정이 돼요.') : null);
   }
   drawStages();
@@ -296,9 +297,10 @@ async function editTab(data) {
         q.type === 'mcq' ? F('보기 (한 줄에 하나)', ta((q.choices || []).join('\n'), 4, v => q.choices = v.split('\n').filter(x => x.trim()))) : null,
         F(q.type === 'mcq' ? '정답(보기 글자 그대로)' : '정답·핵심 요소', ta(q.answerKey, 2, v => q.answerKey = v)),
         q.type !== 'mcq' ? F('채점 기준', ta(q.rubric, 2, v => q.rubric = v)) : null,
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!q.photo, onchange: e => { q.photo = e.target.checked ? true : undefined; } }), ' 📷 이 문항에 사진 입력 칸 넣기'),
         hasC ? h('p', { class: 'muted small' }, '평가 영역: ' + q.criteria.map(c => c.name + ' ' + c.points + '점').join(' · ') + ' — 영역은 적용한 뒤 편집기에서 바꿀 수 있어요.') : null);
       return h('div', { class: 'q' }, head,
-        h('p', { style: { whiteSpace: 'pre-wrap', margin: '6px 0' } }, q.prompt || '(문제 없음)'),
+        h('p', { style: { whiteSpace: 'pre-wrap', margin: '6px 0' } }, q.prompt || '(문제 없음)', q.photo ? ' ' : '', q.photo ? badge('📷 사진 칸', 'info') : null),
         q.type === 'mcq' ? h('ol', { style: { margin: '4px 0 4px 20px' } }, (q.choices || []).map(c => h('li', { class: c === q.answerKey ? 'ok' : '' }, c + (c === q.answerKey ? '  ✔ 정답' : '')))) : null,
         q.type !== 'mcq' && q.answerKey ? h('p', { class: 'small muted' }, '정답·핵심: ' + q.answerKey) : null,
         q.rubric ? h('p', { class: 'small muted' }, '채점 기준: ' + q.rubric) : null,
