@@ -10,7 +10,7 @@ export async function assessView(root, aid, tab) {
   const a = data.assess;
   const isTeam = a.type === 'team';
   const ti = TYPE_INFO[a.type];
-  const T = isTeam ? [['edit', '⚙ 기본설정'], ['team', '👥 팀·역할'], ['tasks', '🧩 활동 문항'], ['sessions', '🗓 차시·과정평가'], ['present', '🎤 발표·녹음'], ['peer', '⭐ 동료평가'], ['quiz', '🧠 이해도 평가'], ['score', '🏆 점수·결과']]
+  const T = isTeam ? [['edit', '⚙ 기본설정'], ['team', '👥 팀·역할'], ['tasks', '🧩 프로젝트 과제'], ['quizq', '🧪 이해도 문항'], ['sessions', '🗓 차시·과정평가'], ['present', '🎤 발표·녹음'], ['peer', '⭐ 동료평가'], ['quiz', '🧠 이해도 평가'], ['score', '🏆 점수·결과']]
     : [['edit', '⚙ 설정·활동지'], ['monitor', '👀 실시간 모니터'], ['grade', '📝 채점·피드백']];
   const cur = T.some(x => x[0] === tab) ? tab : 'edit';
   const body = h('div', null, loadingEl());
@@ -25,7 +25,7 @@ export async function assessView(root, aid, tab) {
     else if (cur === 'monitor') cleanup = (await import('./t-monitor.js')).monitorView(body, aid);
     else if (cur === 'grade') cleanup = await (await import('./t-grade.js')).gradeView(body, aid);
     else if (cur === 'quiz') {
-      if (!data.quizAssess) mount(body, h('div', { class: 'card' }, h('p', null, '역할별 이해도 문항이 아직 없어요. "🧩 활동 문항" 탭에서 문항을 만들고 저장하면 이 평가가 만들어져요.')));
+      if (!data.quizAssess) mount(body, h('div', { class: 'card' }, h('p', null, '역할별 이해도 문항이 아직 없어요. "🧪 이해도 문항" 탭에서 문항을 만들고 저장하면 이 평가가 만들어져요.')));
       else {
         const qa = data.quizAssess, qbody = h('div');
         const sub = (location.hash.split('/')[4]) || 'monitor';

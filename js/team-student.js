@@ -22,13 +22,13 @@ export async function teamView(root, aid, pageId) {
     try { await rpc('tmRename', { aid, name: v }); toast('팀 이름을 바꿨어요 🎉', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); }
   }
 
-  const phaseSig = () => JSON.stringify([st.phase, st.myTeam && st.myTeam.name, st.myTeam && st.myTeam.status, st.myTeam && st.myTeam.members, st.myTeam && st.myTeam.roles, st.myTeam && st.myTeam.ack, st.classTeams, st.profile, !!st.cfg.roles.length]);
+  const phaseSig = () => JSON.stringify([st.phase, st.myTeam && st.myTeam.open, st.myTeam && st.myTeam.name, st.myTeam && st.myTeam.status, st.myTeam && st.myTeam.members, st.myTeam && st.myTeam.roles, st.myTeam && st.myTeam.ack, st.classTeams, st.profile, !!st.cfg.roles.length]);
   async function render() {
     sig = phaseSig(); refs = {};
     if (st.phase === 'profile') return mount(root, header(), profileForm());
     if (!st.myTeam) return mount(root, header(), h('div', { class: 'card center' }, h('h2', null, '팀 편성을 기다리고 있어요 ⏳'), h('p', { class: 'muted' }, '선생님이 팀을 만들면 여기에 나타나요. (이 화면은 자동으로 바뀌어요)'), classOverview()));
     if (st.phase === 'forming') return mount(root, header(), h('div', { class: 'note ok' }, '🎯 우리 팀이 정해졌어요! 곧 역할을 고르는 시간이 열려요.'), classOverview());
-    if (st.phase === 'roles') return mount(root, header(), rolesStep(), classOverview());
+    if (st.phase === 'roles' && !st.myTeam.open) return mount(root, header(), rolesStep(), classOverview());
     return mount(root, header(), await workspace());
   }
 
@@ -90,17 +90,21 @@ export async function teamView(root, aid, pageId) {
     tabs.push(['report', '📘 보고서·제출']);
     if (t.status === 'submitted') tabs.push(['peer', '⭐ 동료평가'], ['pres', '🎤 발표 피드백']);
     tabs.push(['quiz', '🧠 이해도 평가'], ['result', '🏁 결과']);
+    if (st.phase === 'roles') tabs.unshift(['roles', '🎭 역할 확인·변경']);
     const cur = tabs.some(x => x[0] === pageId) ? pageId : 'plan';
     const body = h('div', { class: 'card' }, loadingEl());
     const out = h('div', null,
       h('div', { class: 'row', style: { marginBottom: '8px' } }, h('span', { class: 'muted small' }, '팀원:'), t.members.map(m => h('span', { class: 'member' + (m === me ? ' me' : '') }, m + ' · ' + ((t.roles[m] || []).map(roleName).join('·') || '역할 없음')))),
       st.cfg.sessions.length ? h('div', { class: 'row small muted' }, '차시:', st.cfg.sessions.map(s => badge(s.n + '. ' + s.title))) : null,
       h('div', { class: 'page-tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', { class: 'page-tab' + (id === cur ? ' on' : ''), role: 'tab', onclick: () => { location.hash = '#/team/' + aid + '/' + id; } }, label))),
+      st.phase === 'roles' ? h('div', { class: 'note ok' }, '🎉 우리 팀 모두가 역할을 정했어요! 프로젝트 기획 페이지가 열렸어요. 역할을 바꾸고 싶으면 [🎭 역할 확인·변경] 탭에서 바꿀 수 있어요.') : null,
+      t.emptyRoles && t.emptyRoles.length ? h('div', { class: 'note warn' }, '⚠ 아직 프로젝트 과제가 준비되지 않은 역할이 있어요(' + t.emptyRoles.map(roleName).join(', ') + '). 선생님이 문항을 만들면 해당 활동지에 나타나요.') : null,
       t.status === 'submitted' ? h('div', { class: 'note ok' }, '✔ 팀 보고서를 제출했어요. 이제 내용은 수정할 수 없어요.') : null,
       body);
     (async () => {
       try {
-        if (cur === 'review') mount(body, reviewTab());
+        if (cur === 'roles') mount(body, rolesStep());
+        else if (cur === 'review') mount(body, reviewTab());
         else if (cur === 'report') mount(body, await reportTab());
         else if (cur === 'peer') mount(body, await peerTab());
         else if (cur === 'pres') mount(body, await presTab());
@@ -114,7 +118,7 @@ export async function teamView(root, aid, pageId) {
 
   function canEditPage(p) {
     const t = st.myTeam;
-    if (t.status === 'submitted' || st.phase !== 'running') return { ok: false, why: t.status === 'submitted' ? '제출 후에는 수정할 수 없어요.' : '지금은 수정할 수 없어요.' };
+    if (t.status === 'submitted' || !t.open) return { ok: false, why: t.status === 'submitted' ? '제출 후에는 수정할 수 없어요.' : '지금은 수정할 수 없어요.' };
     if (p.open || myRoles().includes(p.roleId)) return { ok: true };
     if (t.iAmLeader) return { ok: true, byLeader: true };
     return { ok: false, why: '🔒 ' + roleName(p.roleId) + ' 담당만 작성할 수 있어요.' };
@@ -127,6 +131,7 @@ export async function teamView(root, aid, pageId) {
       p.roleId ? roleGuideCard(p.roleId) : null,
       perm.byLeader ? h('div', { class: 'note warn' }, '🧐 조장 점검 모드: 팀원의 오류를 고칠 수 있어요. 수정한 사람 표시가 남아요.') : null,
       !perm.ok ? h('div', { class: 'note' }, perm.why) : null);
+    if (!p.fields.length) wrap.append(h('div', { class: 'note warn' }, '이 역할의 프로젝트 과제가 아직 준비되지 않았어요. 선생님이 과제를 올리면 여기에 나타나요.'));
     p.fields.forEach(f => {
       const key = p.id + '.' + f.id, cur = t.fields[key] || { v: '', ver: 0 };
       const ta = h('textarea', { rows: 5, maxlength: 8000, disabled: !perm.ok, spellcheck: 'false', placeholder: f.hint || '' }, cur.v);
@@ -281,10 +286,10 @@ export async function teamView(root, aid, pageId) {
   async function resultTab() {
     const r = await rpc('tmResult', { aid });
     if (!r.released) return h('div', { class: 'center' }, h('h2', null, '아직 결과가 공개되지 않았어요 ⏳'), h('p', { class: 'muted' }, '선생님이 평가를 마치면 여기에 나타나요.'));
-    const row = r.row, labels = { report: '팀 보고서', adj: '개인 조정', quiz: '이해도 평가', peer: '동료평가', process: '과정 평가' };
+    const row = r.row, labels = { report: '팀 보고서', adj: '개인 조정', quiz: '이해도 점검(별도)', quizCut: '이해도 점검에서 못 받은 점수(차감)', peer: '동료평가', process: '과정 평가' };
     return h('div', null, h('h2', null, '🏁 내 결과'),
       h('div', { class: 'center' }, h('div', { class: 'score-big grad' }, (row ? row.total : '-') + ' 점')),
-      row ? h('div', { class: 'grid g3' }, Object.entries(row.parts).filter(([k, v]) => v != null && !(k === 'adj' && v === 0)).map(([k, v]) => h('div', { class: 'card center' }, h('div', { class: 'muted small' }, labels[k]), h('div', { class: 'score-big' }, v)))) : null,
+      row ? h('div', { class: 'grid g3' }, Object.entries(row.parts).filter(([k, v]) => v != null && !(k === 'adj' && v === 0) && !(k === 'quizCut' && !v)).map(([k, v]) => h('div', { class: 'card center' }, h('div', { class: 'muted small' }, labels[k]), h('div', { class: 'score-big' }, v)))) : null,
       r.feedback ? h('div', { class: 'card', style: { marginTop: '12px' } }, h('h3', null, '💬 팀 피드백'), h('p', { style: { whiteSpace: 'pre-wrap' } }, r.feedback)) : null,
       h('h3', { style: { marginTop: '18px' } }, '🗂 나의 차시별 과정 기록'), h('p', { class: 'muted small' }, '선생님이 차시마다 남긴 기록을 그대로 모았어요. 기본 점수는 4점이에요.'),
       h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['차시', '활동', '참여도', '선생님 기록'].map(x => h('th', null, x)))), h('tbody', null, r.process.map(l => h('tr', null, h('td', null, l.n), h('td', null, l.title), h('td', null, l.score), h('td', { class: 'wrap' }, l.note || '-')))))));
@@ -296,7 +301,7 @@ export async function teamView(root, aid, pageId) {
     if (destroyed || document.hidden) return;
     try {
       const n = await rpc('tmPoll', { aid }); st = n;
-      if (phaseSig() !== sig) { if (!focusKey) render(); } else if (st.myTeam && st.phase === 'running') patchFromPoll();
+      if (phaseSig() !== sig) { if (!focusKey) render(); } else if (st.myTeam && st.myTeam.open) patchFromPoll();
     } catch (e) { /* 일시 오류 무시 */ }
   }, 4000);
   return () => { destroyed = true; clearInterval(timer); clearInterval(presT); };

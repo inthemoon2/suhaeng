@@ -1,5 +1,6 @@
 // 실시간 감시판: 별도 창(#/live/<수행평가id>)에서 학생별 이탈·복사/붙여넣기·제출 상태를 카드로 한눈에 봅니다.
 import { h, mount, toast, promptBox, fmtDur, fmtTime, loadingEl, classBar, curCls, inCls } from './ui.js';
+import { timeAdjustDialog } from './t-timeadj.js';
 import { rpc } from './api.js';
 import { studentModal } from './t-monitor.js';
 
@@ -73,7 +74,7 @@ export function liveView(root, aid, clsParam) {
         h('div', { class: 'lcard-paste' + (pastes ? ' on' : '') }, '📋 복사·붙여넣기 ', h('b', null, pastes + '회')),
         h('div', { class: 'lcard-state' }, stateText),
         h('div', { class: 'lcard-remain' }, remain),
-        r.status === 'working' || r.status === 'submitted' ? h('div', { class: 'lcard-btns' }, h('button', { class: 'lcard-minus', title: '차감 (' + (last.unit ? '−' + last.unit + '점' : '점수 입력') + ')', onclick: () => minus(r.sid) }, '−'), r.deduct ? h('button', { class: 'lcard-plus', title: '차감 되돌리기', onclick: () => deduct(r.sid, -(last.unit || 1)) }, '+') : null) : null]);
+        h('div', { class: 'lcard-btns' }, r.status !== 'submitted' ? h('button', { class: 'lcard-time', title: '이 학생의 시험 시간 조정', onclick: () => { modalOpen = true; timeAdjustDialog(aid, [r.sid], { onChange: load, onClose: () => { modalOpen = false; load(); } }); } }, '⏱') : null, ...(r.status === 'working' || r.status === 'submitted' ? [h('button', { class: 'lcard-minus', title: '차감 (' + (last.unit ? '−' + last.unit + '점' : '점수 입력') + ')', onclick: () => minus(r.sid) }, '−'), r.deduct ? h('button', { class: 'lcard-plus', title: '차감 되돌리기', onclick: () => deduct(r.sid, -(last.unit || 1)) }, '+') : null] : []))]);
   }
   load(); timer = setInterval(() => { if (!dead && !modalOpen) load(); }, 3000);
   return () => { dead = true; clearInterval(timer); };

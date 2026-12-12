@@ -120,7 +120,7 @@ export async function attemptView(root, aid) {
     if (!view || view.status !== 'working' || (!Object.keys(dirty).length && !evDirty)) return;
     const answers = dirty, evidence = evDirty ? { [evDirty.stage]: evDirty.data } : undefined;
     dirty = {}; const ev0 = evDirty; evDirty = null;
-    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); }
+    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); adoptDeadline(r.deadline); }
     catch (e) { Object.assign(dirty, answers, dirty); if (!evDirty) evDirty = ev0; setSave('⚠ 저장 실패: ' + e.message); if (e.code === 'TIME') toast(e.message, 'bad'); }
   };
   const saveSoon = debounce(doSave, 1500);
@@ -128,12 +128,27 @@ export async function attemptView(root, aid) {
   function setSave(t) { if (saveStatus) saveStatus.textContent = t; }
 
   // ── 시간 ──
-  let timerEl = null, autoSubmitted = false;
+  let timerEl = null, autoSubmitted = false, lastDlCheck = 0;
+  // 교사가 시험 시간을 조정하면 새 마감 시각을 받아 온다(저장할 때, 그리고 끝나기 2분 전부터 15초마다 확인)
+  function adoptDeadline(d) {
+    if (!d || !view || view.status !== 'working' || d === view.deadline || pausedAtMs) return;
+    const more = d > view.deadline;
+    view.deadline = d; autoSubmitted = false;
+    toast(more ? '⏱ 선생님이 시험 시간을 늘려 주셨어요.' : '⏱ 선생님이 시험 시간을 조정하셨어요.', more ? 'ok' : 'bad');
+  }
+  async function checkDeadline() {
+    lastDlCheck = Date.now();
+    try { const r = await rpc('attemptTime', { aid }); if (r.status === 'working') adoptDeadline(r.deadline); } catch (e) { /* 네트워크 오류는 다음에 다시 */ }
+  }
   function tick() {
     if (!view || !view.deadline || !timerEl) return;
     const left = (view.deadline - (pausedAtMs || (Date.now() + skew()))) / 1000;
+    if (left < 120 && !pausedAtMs && view.status === 'working' && Date.now() - lastDlCheck > 15000) checkDeadline();
     timerEl.textContent = '⏱ ' + fmtDur(left); timerEl.classList.toggle('low', left < 300);
-    if (left <= 0 && !pausedAtMs && !autoSubmitted && view.status === 'working') { autoSubmitted = true; toast('시간이 끝나 자동으로 제출해요.', 'bad'); submit(true); }
+    if (left <= 0 && !pausedAtMs && !autoSubmitted && view.status === 'working') {
+      autoSubmitted = true;
+      checkDeadline().then(() => { if (view.status === 'working' && (view.deadline - (Date.now() + skew())) / 1000 <= 0) { toast('시간이 끝나 자동으로 제출해요.', 'bad'); submit(true); } });
+    }
   }
   let skewMs = 0;
   const skew = () => skewMs;
