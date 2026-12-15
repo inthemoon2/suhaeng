@@ -112,6 +112,14 @@ function shell(root, parts) {
 async function logout() { try { await rpc('logout'); } catch (e) { } clearSWR(); S.user = null; location.hash = ''; render(); }
 function render() { route(); }
 window.addEventListener('hashchange', () => { if (S.user) route(); });
+
+// ⬆ 페이지가 길어지면 화면 오른쪽 아래에 '맨 위로' 버튼이 나타나요(모든 화면 공통)
+(function topButton() {
+  const b = h('button', { class: 'to-top', type: 'button', title: '맨 위로', 'aria-label': '맨 위로 이동', hidden: true, onclick: () => window.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑', h('span', null, '맨 위'));
+  document.body.append(b);
+  const upd = () => { b.hidden = window.scrollY < 400; };
+  window.addEventListener('scroll', upd, { passive: true }); window.addEventListener('resize', upd); upd();
+})();
 window.addEventListener('sh-logout', () => { clearSWR(); if (S.user) { S.user = null; toast('로그인이 만료되었어요. 다시 입장해 주세요.', 'bad'); render(); } });
 
 // 자주 쓰는 화면 코드를 미리 받아 둔다(화면을 열 때 코드 내려받기를 기다리지 않게)

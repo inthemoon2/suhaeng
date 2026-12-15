@@ -318,3 +318,11 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--bg)
 .lp-field .lbl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .lp-fno { flex: 0 0 auto; width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: 10px; background: var(--bg2); color: var(--c3); font-weight: 800; transition: background .3s, color .3s; }
 .lp-field.done .lp-fno { background: var(--c1); color: #fff; }
+
+/* 맨 위로 가기 버튼 */
+.to-top { position: fixed; right: 18px; bottom: 22px; z-index: 900; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; width: 52px; height: 52px; border-radius: 50%; border: 0; cursor: pointer; background: var(--c1, #00754A); color: #fff; font-size: 1.35rem; line-height: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+.to-top span { font-size: .6rem; margin-top: 1px; }
+.to-top:hover { filter: brightness(1.1); transform: translateY(-2px); }
+.to-top:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px var(--c1, #00754A); }
+.to-top[hidden] { display: none; }
+@media print { .to-top { display: none !important; } }
