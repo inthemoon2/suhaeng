@@ -1,7 +1,7 @@
 import { h, mount, toast, modal, promptBox, confirmBox, loadingEl, badge, ring, confetti, fmtDur, fmtDate, fmtTime, TYPE_INFO, debounce, safeLink, download } from './ui.js';
 import { rpc, rpcSWR, uploadFile, fileDataUrl, fileBlob } from './api.js';
 import { createGuard, preflightCheck } from './guard.js';
-import { domToPdf } from './files.js';
+import { domToPdf, fileButtons } from './files.js';
 import { getUser } from './main.js';
 
 // ───────────────── 학생 홈: 한 학기 수행평가 한눈에 ─────────────────
@@ -141,13 +141,13 @@ export async function attemptView(root, aid) {
   }
 
   // ── 저장 ──
-  let photoDirty = {};
+  let photoDirty = {}, fileDirty = {};
   const doSave = async () => {
-    if (!view || view.status !== 'working' || (!Object.keys(dirty).length && !evDirty && !Object.keys(photoDirty).length)) return;
-    const answers = dirty, evidence = evDirty ? { [evDirty.stage]: evDirty.data } : undefined, photos = photoDirty;
-    dirty = {}; photoDirty = {}; const ev0 = evDirty; evDirty = null;
-    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence, photos }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); adoptDeadline(r.deadline); }
-    catch (e) { Object.assign(dirty, answers, dirty); Object.assign(photoDirty, photos, photoDirty); if (!evDirty) evDirty = ev0; setSave('⚠ 저장 실패: ' + e.message); if (e.code === 'TIME') toast(e.message, 'bad'); }
+    if (!view || view.status !== 'working' || (!Object.keys(dirty).length && !evDirty && !Object.keys(photoDirty).length && !Object.keys(fileDirty).length)) return;
+    const answers = dirty, evidence = evDirty ? { [evDirty.stage]: evDirty.data } : undefined, photos = photoDirty, files = fileDirty;
+    dirty = {}; photoDirty = {}; fileDirty = {}; const ev0 = evDirty; evDirty = null;
+    try { setSave('저장 중…'); const r = await rpc('attemptSave', { aid, answers, evidence, photos, files }); lastSaved = r.savedAt; setSave('저장됨 ✓ ' + fmtTime(r.savedAt)); adoptDeadline(r.deadline); }
+    catch (e) { Object.assign(dirty, answers, dirty); Object.assign(photoDirty, photos, photoDirty); Object.assign(fileDirty, files, fileDirty); if (!evDirty) evDirty = ev0; setSave('⚠ 저장 실패: ' + e.message); if (e.code === 'TIME') toast(e.message, 'bad'); }
   };
   const saveSoon = debounce(doSave, 1500);
   async function flushSave() { saveSoon.cancel(); await doSave(); }
@@ -185,7 +185,7 @@ export async function attemptView(root, aid) {
   function qInput(q) {
     const cur = view.answers[q.id] != null ? view.answers[q.id] : '';
     const onIn = v => { view.answers[q.id] = v; dirty[q.id] = v; setSave('입력 중…'); saveSoon(); markDone(q); };
-    const withPhoto = node => q.photo ? h('div', null, node, photoBox(q)) : node;
+    const withPhoto = node => q.photo || q.dataFile ? h('div', null, node, q.photo ? photoBox(q) : null, q.dataFile ? dataBox(q) : null) : node;
     if (q.type === 'mcq') return withPhoto(h('div', null, (q.choices || []).map((c, i) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: q.id, checked: String(cur) === String(i), onchange: () => onIn(String(i)) }), c))));
     const el = q.type === 'short' ? h('input', { class: 'input', value: cur, maxlength: 300, autocomplete: 'off', spellcheck: 'false' }) : h('textarea', { rows: 7, maxlength: 8000, spellcheck: 'false', autocomplete: 'off' }, cur);
     const cnt = h('span', { class: 'muted small' }, (cur.length || 0) + '자');
@@ -211,6 +211,25 @@ export async function attemptView(root, aid) {
     draw();
     return h('div', { class: 'attach-box', style: { margin: '8px 0' } }, h('div', { class: 'row small' }, h('b', null, '📷 이 문항의 사진'), count), file, list);
   }
+  // 📎 CSV·엑셀 파일 올리기 — 문항당 2개
+  function dataBox(q) {
+    view.files = view.files || {};
+    const items = () => view.files[q.id] = view.files[q.id] || [];
+    const list = h('div'), count = h('span', { class: 'muted small' });
+    const push = () => { fileDirty[q.id] = items().map(x => x.id); setSave('입력 중…'); saveSoon(); markDone(q); };
+    function draw() {
+      count.textContent = items().length ? items().length + '개 올림 (최대 2개)' : '아직 올린 파일이 없어요';
+      mount(list, items().map(f => h('div', { class: 'row', style: { margin: '4px 0' } }, h('span', { class: 'grow' }, '📎 ' + f.name), h('button', { class: 'btn sm', 'aria-label': f.name + ' 빼기', onclick: () => { view.files[q.id] = items().filter(x => x.id !== f.id); push(); draw(); } }, '✕ 빼기'))));
+    }
+    const file = h('input', { type: 'file', accept: '.csv,.xlsx,.xls', 'aria-label': '이 문항에 올릴 데이터 파일', onchange: async () => {
+      const f = file.files[0]; if (!f) return;
+      if (items().length >= 2) { file.value = ''; return toast('파일은 문항마다 2개까지 올릴 수 있어요.', 'bad'); }
+      try { const r = await uploadFile(f, { kind: 'qdata', aid }); items().push({ id: r.id, name: f.name }); push(); draw(); toast('파일을 올렸어요 📎', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+      file.value = '';
+    } });
+    draw();
+    return h('div', { class: 'attach-box', style: { margin: '8px 0' } }, h('div', { class: 'row small' }, h('b', null, '📎 데이터 파일 (CSV·엑셀, 3MB 이하)'), count), h('p', { class: 'muted small' }, '파일 안에 이름·학교명·연락처를 넣지 마세요.'), file, list);
+  }
   function evidencePanel(stage) {
     const ev = (view.evidence[stage.id] = view.evidence[stage.id] || { links: [], prompt: '', note: '', images: [] });
     const push = () => { evDirty = { stage: stage.id, data: ev }; setSave('입력 중…'); saveSoon(); };
@@ -235,7 +254,7 @@ export async function attemptView(root, aid) {
       h('label', { class: 'lbl' }, '④ AI 답변을 어떻게 검토했나요? (선택)'), h('textarea', { rows: 3, maxlength: 2000, onInput: e => { ev.note = e.target.value; push(); } }, ev.note));
   }
   // ── 랜딩 페이지형 활동지: 미션 헤더·진행 막대·문항 카드 ──
-  const answered = q => { const v = view.answers[q.id]; return (v != null && String(v).trim() !== '') || !!((view.photos || {})[q.id] || []).length; };
+  const answered = q => { const v = view.answers[q.id]; return (v != null && String(v).trim() !== '') || !!((view.photos || {})[q.id] || []).length || !!((view.files || {})[q.id] || []).length; };
   function progress() {
     const { stages, nav } = view, qs = stages[nav.cur].questions || [];
     const inStage = qs.length ? qs.filter(answered).length / qs.length : 1;
@@ -352,6 +371,8 @@ export async function attemptView(root, aid) {
         if (q.type === 'mcq') ans = q.choices && q.choices[Number(ans)] != null ? (Number(ans) + 1) + '번. ' + q.choices[Number(ans)] : '(무응답)';
         node.append(h('div', { class: 'qa' }, h('b', null, 'Q' + (i + 1) + '. ' + q.prompt + (q.points ? ' (' + q.points + '점)' : '')), h('pre', null, ans)));
         for (const id of (d.photos || {})[q.id] || []) { try { node.append(h('img', { src: await fileDataUrl(id), alt: '문항 ' + (i + 1) + ' 사진' })); } catch (er) { } }   // 사진은 이 문항 바로 아래에 그림 그대로
+        const df = (d.files || {})[q.id] || [];
+        if (df.length) node.append(h('p', null, '📎 첨부 파일: ' + df.map(f => f.name).join(', ')));
       }
       const e = d.evidence[s.id];
       if (e) {
@@ -399,7 +420,7 @@ export async function resultView(root, aid) {
     r.feedback ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '💬 피드백'), h('p', { style: { whiteSpace: 'pre-wrap' } }, r.feedback)) : null,
     h('h2', { style: { marginTop: '22px' } }, '📄 내 보고서와 채점'),
     r.items.map((q, i) => h('div', { class: 'q' }, h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), h('span', { class: 'row' }, q.changed ? badge('선생님 조정', 'info') : null, badge(q.score + ' / ' + q.points + '점', q.score >= q.points * .8 ? 'ok' : q.score < q.points * .5 ? 'bad' : 'warn'))),
-      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), photoThumbs(q.photos), q.areas ? h('div', { class: 'tbl-wrap', style: { margin: '6px 0' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '평가 영역'), h('th', { class: 'num' }, '점수'))), h('tbody', null, q.areas.map(a => h('tr', null, h('td', null, a.name), h('td', { class: 'num' }, a.score + ' / ' + a.points)))))) : null, q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(q.answer)] != null ? q.choices[Number(q.answer)] : '(무응답)') : (q.answer || '(무응답)')), photoThumbs(q.photos), fileButtons(q.files), q.areas ? h('div', { class: 'tbl-wrap', style: { margin: '6px 0' } }, h('table', null, h('thead', null, h('tr', null, h('th', null, '평가 영역'), h('th', { class: 'num' }, '점수'))), h('tbody', null, q.areas.map(a => h('tr', null, h('td', null, a.name), h('td', { class: 'num' }, a.score + ' / ' + a.points)))))) : null, q.why ? h('p', { class: 'muted small' }, '채점 근거: ' + q.why) : null)),
     evBlocks,
     h('div', { class: 'row', style: { marginTop: '14px' } }, r.pdfId ? h('button', { class: 'btn', onclick: async () => { const f = await fileBlob(r.pdfId); download('내_답안.pdf', f.blob); } }, '📄 제출한 답안 PDF') : null));
 }

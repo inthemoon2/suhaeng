@@ -433,6 +433,48 @@ test('교사 개인 API 키: 교사 요청에서만 적용되고 형식이 틀�
   assert.ok((await send('aiKeyCheck', { key }, sc)).error, '학생은 사용할 수 없음');
 });
 
+test('데이터 파일 칸: 학생이 CSV를 올려 답하고 교사가 볼 수 있음, 다른 형식은 거부', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessCreate', { type: 'solve', title: '파일 칸 시험용' }, t.cookie)).body.assess.id;
+  await call('assessSave', { assess: { id: aid, status: 'open', stages: [{ id: 'z1', title: '1단계', mode: 'noai', questions: [{ id: 'q1', type: 'long', prompt: '데이터', points: 100, dataFile: true }] }] } }, t.cookie);
+  const s = await call('demoLogin', { role: 's', sid: '1103' });
+  const v = (await call('attemptStart', { aid }, s.cookie)).body.view;
+  assert.strictEqual(v.stages[0].questions[0].dataFile, true);
+  const up = (name, buf, kind) => call('fileUpload', { name, mime: '', kind, aid, b64: Buffer.from(buf).toString('base64') }, s.cookie);
+  const ok = await up('data.csv', 'a,b\n1,2\n', 'qdata'); assert.strictEqual(ok.status, 200, JSON.stringify(ok.body));
+  assert.strictEqual((await up('run.exe', 'MZ', 'qdata')).body.code, 'TYPE');
+  assert.strictEqual((await up('fake.xlsx', 'not zip', 'qdata')).body.code, 'TYPE');
+  assert.strictEqual((await up('data.csv', 'a,b', 'qphoto')).body.code, 'TYPE', '데이터 칸이 아니면 거부');
+  const saved = await call('attemptSave', { aid, files: { q1: [ok.body.id, 'f없는파일'] } }, s.cookie); assert.strictEqual(saved.status, 200, JSON.stringify(saved.body));
+  const seen = (await call('gradeGet', { aid, sid: '1103' }, t.cookie)).body;
+  assert.deepStrictEqual(seen.files.q1.map(f => f.name), ['data.csv']);
+  assert.strictEqual((await call('fileGet', { id: ok.body.id }, t.cookie)).body.name, 'data.csv');
+  await call('assessDelete', { aid }, t.cookie);
+});
+
+test('팀 프로젝트: 진로·희망 역할을 먼저 저장하면 팀 편성 때 배정되고, 파일 칸에는 CSV·엑셀만 붙음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessCreate', { type: 'team', title: '희망 역할 시험용' }, t.cookie)).body.assess.id;
+  let a = (await call('assessGet', { aid }, t.cookie)).body.assess;
+  const [r1, r2] = a.team.roles.filter(r => !r.leader).map(r => r.id);
+  await call('assessSave', { assess: { id: aid, status: 'open', team: { planFields: [{ id: 'pf1', label: '데이터', dataFile: true }], roleTasks: { [r1]: { tasks: [{ prompt: '파일', dataFile: true }] } } } } }, t.cookie);
+  a = (await call('assessGet', { aid }, t.cookie)).body.assess;
+  assert.strictEqual(a.team.planFields[0].dataFile, true); assert.strictEqual(a.team.roleTasks[r1].tasks[0].dataFile, true);
+  const c = (await call('demoLogin', { role: 's', sid: '1101' })).cookie;
+  assert.strictEqual((await call('tmProfileSave', { aid, field: '환경', major: '환경공학', roleIds: ['없음'] }, c)).body.code, 'ROLE');
+  const ok = await call('tmProfileSave', { aid, field: '환경', major: '환경공학', roleIds: [r1, r2], ack: true }, c); assert.strictEqual(ok.status, 200, JSON.stringify(ok.body));
+  await call('teamAutoForm', { aid, cls: '11', maxSize: 5, teamCount: 5 }, t.cookie);
+  const me = (await call('tmPoll', { aid }, c)).body;
+  assert.deepStrictEqual(me.myTeam.roles['1101'], [r1, r2]); assert.ok(me.myTeam.ack['1101']);
+  await call('teamPhase', { aid, phase: 'running', force: true }, t.cookie);
+  const up = (name, kind, body) => call('fileUpload', { name, mime: kind === 'qdata' ? '' : 'image/png', kind, aid, team: me.myTeam.id, b64: body.toString('base64') }, c);
+  const csv = (await up('a.csv', 'qdata', Buffer.from('a,b'))).body.id;
+  const png = (await up('a.png', 'teamfile', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]))).body.id;
+  assert.strictEqual((await call('tmAttach', { aid, page: 'plan', fileId: csv, field: 'pf1' }, c)).status, 200);
+  assert.strictEqual((await call('tmAttach', { aid, page: 'plan', fileId: png, field: 'pf1' }, c)).body.code, 'TYPE');
+  await call('assessDelete', { aid }, t.cookie);
+});
+
 test('테스트 기간: FORCE_PIN_CHANGE가 꺼져 있으면 첫 로그인 비밀번호 변경을 요구하지 않음', async () => {
   const t = await call('demoLogin', { role: 't' });
   assert.strictEqual((await call('rosterUpload', { rows: [{ sid: '3902' }] }, t.cookie)).status, 200);

@@ -1,4 +1,5 @@
 // 팀 프로젝트 실시간 작성 화면: 팀마다 지금 누가 어느 페이지를 쓰고 있는지, 진행률, 마지막 수정 시각을 한눈에 보고
+import { fileButtons } from './files.js';
 // 카드를 누르면 그 팀이 쓰고 있는 내용 전체(칸별 내용·사진·누가 언제 썼는지)를 읽기 전용으로 봅니다.
 import { h, mount, toast, modal, badge, loadingEl, fmtTime, safeLink, classBar, curCls, inCls, clsLabel } from './ui.js';
 import { rpc, fileDataUrl } from './api.js';
@@ -22,7 +23,7 @@ export async function teamLiveDetail(aid, teamId, label) {
         const files = (d.pageFiles[pg.id] || []);
         const imgs = async list => Promise.all(list.map(async f => /^image\//.test(f.mime)
           ? h('div', null, h('img', { class: 'report-img', alt: f.name, src: await fileDataUrl(f.id).catch(() => '') }), h('div', { class: 'small muted' }, f.by || ''))
-          : h('div', { class: 'small' }, '📄 ' + f.name)));
+          : fileButtons([f])));
         const fields = await Promise.all(pg.fields.map(async f => {
           const x = d.fields[pg.id + '.' + f.id] || {};
           const v = String(x.v || '');

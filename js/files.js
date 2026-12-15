@@ -1,6 +1,6 @@
 // 브라우저에서 파일 읽기(엑셀 명단, 계획안 텍스트 추출) + PDF 만들기. 외부 라이브러리는 /vendor 에서만 불러옵니다.
-import { h } from './ui.js';
-import { b64FromBytes, blobToB64 } from './api.js';
+import { h, toast, download } from './ui.js';
+import { b64FromBytes, blobToB64, fileBlob } from './api.js';
 
 const loaded = {};
 export function loadScript(src) {
@@ -66,7 +66,7 @@ export async function downloadQuestionTemplate() {
     ['1단계 · 개념 확인', 'AI금지', '단답형', '결측치를 처리하는 방법 두 가지를 쓰세요.', '', '삭제, 평균 대체', 20, '', '20,15,10,5,0', '두 가지 이상 정확히 쓰면 만점'],
     ['2단계 · 서술형', 'AI금지', '서술형', '데이터 수집 과정에서 지켜야 할 윤리적 원칙을 사례와 함께 설명하세요.', '', '동의, 최소수집, 목적 제한, 보안', 70, '원칙 이해:30, 사례 적절성:20, 논리·표현:20', '', '원칙 2개 이상, 사례, 이유'],
   ];
-  const guide = [['작성 방법'], ['· 1행(머리글)은 지우지 마세요. 예시 행은 지우고 내 문제를 쓰세요.'], ['· 같은 "단계" 이름이 이어지면 한 단계로 묶여요.'], ['· 구간: AI금지(기본, 이탈 감지 켜짐) 또는 AI허용(생성형 AI 사용 구간).'], ['· 객관식은 보기를 / 로 구분하고 정답에는 보기 글자 그대로(또는 번호)를 쓰세요.'], ['· 평가영역은 "영역:점수"를 쉼표로 이어 써요. 영역 점수의 합이 그 문항의 배점이 되고, 영역별로 채점·수정돼요.'], ['· 허용점수는 평가계획에서 줄 수 있는 점수만 쉼표로 쓰세요(비우면 0.5점 단위). 평가영역을 쓰면 비워 두세요.'], ['· 모든 수행평가는 100점 만점이에요. 배점 합이 100이 아니면 100점으로 환산돼요.'], ['· 배점에 0을 쓰면 점수 없는 기록 문항이에요. 문제 끝에 [사진]을 쓰면 사진 올리기 칸이 생겨요.']];
+  const guide = [['작성 방법'], ['· 1행(머리글)은 지우지 마세요. 예시 행은 지우고 내 문제를 쓰세요.'], ['· 같은 "단계" 이름이 이어지면 한 단계로 묶여요.'], ['· 구간: AI금지(기본, 이탈 감지 켜짐) 또는 AI허용(생성형 AI 사용 구간).'], ['· 객관식은 보기를 / 로 구분하고 정답에는 보기 글자 그대로(또는 번호)를 쓰세요.'], ['· 평가영역은 "영역:점수"를 쉼표로 이어 써요. 영역 점수의 합이 그 문항의 배점이 되고, 영역별로 채점·수정돼요.'], ['· 허용점수는 평가계획에서 줄 수 있는 점수만 쉼표로 쓰세요(비우면 0.5점 단위). 평가영역을 쓰면 비워 두세요.'], ['· 모든 수행평가는 100점 만점이에요. 배점 합이 100이 아니면 100점으로 환산돼요.'], ['· 배점에 0을 쓰면 점수 없는 기록 문항이에요. 문제 끝에 [사진]을 쓰면 사진 올리기 칸, [파일]을 쓰면 CSV·엑셀 올리기 칸이 생겨요.']];
   const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [18, 16, 18, 48, 36, 24, 8, 36, 16, 32].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '문제'); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), '작성 방법');
   XLSX.writeFile(wb, '문제_양식.xlsx');
@@ -90,8 +90,10 @@ export async function readQuestionSheet(file) {
     if (!cur || cur.title !== title || cur.mode !== zone) { cur = { title, mode: zone, intro: '', questions: [] }; stages.push(cur); }
     const t = get(r, 'type'); const type = /객관|mcq/i.test(t) ? 'mcq' : /서술|long/i.test(t) ? 'long' : 'short';
     const photo = /\[사진\]/.test(prompt);   // 문제 끝의 [사진] 표시 = 문항 아래 사진 올리기 칸
-    const q = { type, prompt: prompt.replace(/\s*\[사진\]\s*/g, ' ').trim(), answerKey: get(r, 'ans'), rubric: get(r, 'rub') };
+    const dataFile = /\[파일\]/.test(prompt);   // [파일] 표시 = CSV·엑셀 올리기 칸
+    const q = { type, prompt: prompt.replace(/\s*\[(사진|파일)\]\s*/g, ' ').trim(), answerKey: get(r, 'ans'), rubric: get(r, 'rub') };
     if (photo) q.photo = true;
+    if (dataFile) q.dataFile = true;
     if (type === 'mcq') {
       q.choices = get(r, 'ch').split(/[\/\n|]/).map(x => x.trim()).filter(Boolean);
       const n = Number(q.answerKey); if (Number.isInteger(n) && n >= 1 && n <= q.choices.length) q.answerKey = q.choices[n - 1];
@@ -153,4 +155,79 @@ export async function domToPdf(node, { maxBytes = 2.6 * 1024 * 1024 } = {}) {
     if (buf.byteLength <= maxBytes) return { b64: b64FromBytes(buf), blob: new Blob([buf], { type: 'application/pdf' }) };
   }
   throw new Error('PDF가 너무 커서 만들 수 없어요. 첨부 이미지를 줄여 주세요.');
+}
+
+// 📎 학생이 올린 데이터 파일 내려받기 버튼
+export function fileButtons(list) {
+  if (!list || !list.length) return null;
+  return h('div', { class: 'row', style: { margin: '6px 0' } }, list.map(f => h('button', { class: 'btn sm', title: '내려받기', onclick: async () => {
+    try { const r = await fileBlob(f.id); download(f.name, r.blob); } catch (e) { toast(e.message, 'bad'); }
+  } }, '📎 ' + f.name)));
+}
+
+// ── 팀 프로젝트 문제 엑셀 양식(지금 내용이 채워져 내려받기 / 바로 가져오기) ──
+const T_HEAD = ['역할', '문제', '힌트', '칸 유형(서술/링크/선택)', '선택지(/ 로 구분)', '필수(O)', '조장 점검(O)', '사진·PDF 올리기(O)', 'CSV·엑셀 올리기(O)'];
+const Z_HEAD = ['역할', '문제', '정답·핵심', '배점', '채점기준'];
+const PLAN_ROLE = '기획';
+const mark = v => (v ? 'O' : '');
+export async function downloadTeamTemplate(cfg) {
+  await loadScript('/vendor/xlsx.full.min.js');
+  const tasks = [T_HEAD], quiz = [Z_HEAD];
+  for (const f of cfg.planFields || []) tasks.push([PLAN_ROLE, f.label, f.hint || '', '서술', '', '', '', mark(f.attach), mark(f.dataFile)]);
+  const guess = t => (t.attach != null ? !!t.attach : /캡처|캡쳐|스크린샷|화면|그래프|그림|사진|첨부/.test((t.prompt || '') + (t.hint || '')));
+  for (const r of cfg.roles) {
+    const rt = (cfg.roleTasks || {})[r.id] || {};
+    if (!r.leader) {
+      for (const t of rt.tasks || []) tasks.push([r.name, t.prompt, t.hint || '', t.type === 'url' ? '링크' : t.type === 'select' ? '선택' : '서술', (t.options || []).join(' / '), mark(t.required), mark(t.leaderOnly), mark(guess(t)), mark(t.dataFile)]);
+      if (!(rt.tasks || []).length) tasks.push([r.name, '', '', '서술', '', '', '', '', '']);
+    }
+    for (const q of rt.quiz || []) quiz.push([r.name, q.prompt, q.answerKey || '', q.points, q.rubric || '']);
+  }
+  const guide = [['작성 방법'], ['· 1행(머리글)은 지우지 마세요. 문제가 빈 줄은 건너뛰어요.'], ['· 역할 칸에는 [팀·역할] 탭의 역할 이름을 그대로 쓰세요. "기획"은 모든 팀원이 함께 쓰는 기획 페이지예요.'], ['· 조장 역할은 과제 활동지가 없어요(이해도 문항만 만들 수 있어요).'], ['· 사진·파일 올리기와 필수·조장 점검은 O를 쓰면 켜져요.'], ['· 파일에 있는 역할만 바뀌어요. 역할당 과제 12개, 이해도 문항 8개, 기획 칸 10개까지예요.']];
+  const wb = XLSX.utils.book_new();
+  const add = (name, rows, widths) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name); };
+  add('과제', tasks, [22, 60, 36, 18, 30, 8, 12, 16, 16]); add('이해도 문항', quiz, [22, 60, 30, 8, 40]); add('작성 방법', guide, [90]);
+  XLSX.writeFile(wb, '팀프로젝트_문제_양식.xlsx');
+}
+export async function readTeamSheet(file, cfg) {
+  if (file.size > 3 * 1024 * 1024) throw new Error('파일은 3MB 이하여야 해요.');
+  await loadScript('/vendor/xlsx.full.min.js');
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const rowsOf = name => {
+    if (!wb.Sheets[name]) return null;
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' }).map(r => r.map(c => String(c == null ? '' : c).trim()));
+    const hi = rows.findIndex(r => r.includes('역할') && r.includes('문제'));
+    if (hi < 0) return null;
+    return rows.slice(hi + 1).filter(r => r[rows[hi].indexOf('문제')]).map(r => re => { const i = rows[hi].findIndex(c => re.test(c)); return i >= 0 ? r[i] || '' : ''; });
+  };
+  const tr = rowsOf('과제'), zr = rowsOf('이해도 문항');
+  if (!tr && !zr) throw new Error('"과제" 시트를 찾지 못했어요. [📥 문제 엑셀 양식]을 내려받아 써 주세요.');
+  const norm = v => String(v).replace(/\s|담당|\(.*?\)/g, '');
+  const roleOf = name => cfg.roles.find(r => r.name === name) || cfg.roles.find(r => norm(r.name) === norm(name));
+  const yes = v => /^(o|○|ㅇ|v|✔|y|yes|예|1|true)$/i.test(v);
+  const warns = [], tasks = {}, quiz = {}, plan = [];
+  const push = (map, id, item, max, name) => { const arr = map[id] = map[id] || []; if (arr.length >= max) warns.push(name + ': ' + max + '개까지만 옮겼어요'); else arr.push(item); };
+  for (const get of tr || []) {
+    const name = get(/^역할/), prompt = get(/^문제$/);
+    if (name === PLAN_ROLE) {
+      const old = (cfg.planFields || []).find(f => f.label === prompt);
+      if (plan.length >= 10) warns.push('기획 칸은 10개까지만 옮겼어요');
+      else plan.push({ id: old ? old.id : 'pf' + Math.random().toString(36).slice(2, 6), label: prompt.slice(0, 60), hint: get(/^힌트/), attach: yes(get(/^사진/)) || undefined, dataFile: yes(get(/^CSV/)) || undefined });
+      continue;
+    }
+    const role = roleOf(name);
+    if (!role) { warns.push('"' + name + '" 역할이 없어 건너뛰었어요'); continue; }
+    if (role.leader) { warns.push('조장 역할의 과제는 건너뛰었어요'); continue; }
+    const k = get(/^칸 유형/), options = get(/^선택지/).split(/[\/,\n|]/).map(x => x.trim()).filter(Boolean);
+    const type = /링크|url/i.test(k) ? 'url' : /선택|select/i.test(k) && options.length >= 2 ? 'select' : 'text';
+    push(tasks, role.id, { prompt, hint: get(/^힌트/), type, options: type === 'select' ? options : undefined, required: yes(get(/^필수/)), leaderOnly: yes(get(/^조장/)), attach: yes(get(/^사진/)), dataFile: yes(get(/^CSV/)) || undefined }, 12, role.name);
+  }
+  for (const get of zr || []) {
+    const role = roleOf(get(/^역할/));
+    if (!role) { warns.push('"' + get(/^역할/) + '" 역할이 없어 건너뛰었어요'); continue; }
+    push(quiz, role.id, { prompt: get(/^문제$/), answerKey: get(/^정답/), points: Number(get(/^배점/)) || 5, rubric: get(/^채점기준/) }, 8, role.name + ' 이해도');
+  }
+  const planFields = plan.length ? plan : null;
+  if (!planFields && !Object.keys(tasks).length && !Object.keys(quiz).length) throw new Error('옮길 문제가 없어요. "문제" 칸을 채워 주세요.' + (warns.length ? ' (' + warns[0] + ')' : ''));
+  return { planFields, tasks, quiz, warns: [...new Set(warns)] };
 }

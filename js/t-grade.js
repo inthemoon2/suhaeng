@@ -1,4 +1,5 @@
 import { h, mount, toast, modal, confirmBox, badge, loadingEl, fmtDate, safeLink, download, csv, classBar, curCls, inCls } from './ui.js';
+import { fileButtons } from './files.js';
 import { rpc, fileDataUrl, fileBlob } from './api.js';
 
 // 📷 문항에 올린 사진 보여 주기(사진은 비동기로 채워요)
@@ -70,7 +71,7 @@ export async function gradeView(root, aid) {
           return h('div', { class: 'q' },
             h('div', { class: 'q-head' }, h('span', null, 'Q' + (i + 1) + '. ' + q.prompt), badge(q.points + '점')),
             h('div', { style: { whiteSpace: 'pre-wrap', background: 'var(--card)', padding: '10px', borderRadius: '12px' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(d.answers[q.id])] != null ? q.choices[Number(d.answers[q.id])] : '(무응답)') : (d.answers[q.id] || '(무응답)')),
-            photoThumbs((d.photos || {})[q.id]),
+            photoThumbs((d.photos || {})[q.id]), fileButtons((d.files || {})[q.id]),
             q.answerKey ? h('div', { class: 'muted small' }, '정답·핵심: ' + q.answerKey) : null, q.rubric ? h('div', { class: 'muted small' }, '기준: ' + q.rubric) : null,
             h('div', { class: 'row', style: { marginTop: '8px' } }, badge('🤖 자동 ' + (it.auto == null ? '실패' : it.auto + '점'), 'ai'), h('span', { class: 'muted small grow' }, it.why || ''), it.teacher != null ? badge('✏️ 교사 ' + it.teacher + '점', 'info') : null),
             areaTable,

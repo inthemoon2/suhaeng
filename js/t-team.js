@@ -1,6 +1,6 @@
 import { h, mount, toast, modal, confirmBox, promptBox, badge, loadingEl, download, csv, clsLabel, fmtDate, fmtTime, safeLink } from './ui.js';
 import { rpc } from './api.js';
-import { extractForAI } from './files.js';
+import { extractForAI, downloadTeamTemplate, readTeamSheet } from './files.js';
 import { recCard } from './recorder.js';
 
 const PHASES = [['profile', '① 진로 입력'], ['forming', '② 팀 편성'], ['roles', '③ 역할 선택'], ['running', '④ 프로젝트 진행'], ['closed', '⑤ 종료']];
@@ -174,7 +174,7 @@ async function tTeams(a, aid, redraw) {
         ['roles', 'running'].includes(ov.phase) && t.members.length ? h('div', { class: 'small', style: { margin: '4px 0' } }, t.open ? badge('🚀 프로젝트 열림', 'ok') : badge('⏳ 역할 선택 중 (' + t.members.filter(m => ((t.roles || {})[m] || []).length).length + '/' + t.members.length + '명)', 'warn')) : null,
         t.members.map(m => {
           const prof = ov.students.find(s => s.sid === m).profile;
-          return h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'member' }, m), h('span', { class: 'muted small grow' }, prof ? prof.field + ' / ' + prof.major : '진로 미입력'),
+          return h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'member' }, m), h('span', { class: 'muted small grow' }, prof ? prof.field + ' / ' + prof.major + ((prof.roles || []).length ? ' · 희망 ' + prof.roles.map(id => (cfg.roles.find(r => r.id === id) || {}).name).filter(Boolean).join(', ') : '') : '진로 미입력'),
             ...Array.from({ length: cfg.maxRolesPerStudent || 2 }, (_, k) => h('select', { title: '역할 ' + (k + 1), class: 'sm', onchange: async e => { const cur = [...(t.roles[m] || [])]; if (e.target.value) cur[k] = e.target.value; else cur.splice(k, 1); const ids = [...new Set(cur.filter(Boolean))]; try { await rpc('teamEdit', { aid, op: 'roles', sid: m, roleIds: ids }); t.roles[m] = ids; toast('역할 지정', 'ok'); drawBoard(); } catch (er) { toast(er.message, 'bad'); drawBoard(); } } }, h('option', { value: '' }, k === 0 ? '역할 없음' : '역할 2 없음'), cfg.roles.map(r => h('option', { value: r.id, selected: (t.roles[m] || [])[k] === r.id }, r.name.replace(/\(.*\)/, ''))))),
             h('select', { title: '다른 팀으로 이동', onchange: async e => { if (!e.target.value) return; try { await rpc('teamMove', { aid, sid: m, toTeam: e.target.value === '__none' ? null : e.target.value }); redraw(); } catch (er) { if (/최대 인원/.test(er.message) && await confirmBox(er.message, '강제 이동', 'danger')) { await rpc('teamMove', { aid, sid: m, toTeam: e.target.value, force: true }); redraw(); } else toast(er.message, 'bad'); } } }, h('option', { value: '' }, '이동…'), ov.teams.filter(x => x.cls === cls && x.id !== t.id).map(x => h('option', { value: x.id }, x.area + ' (' + x.members.length + ')')), h('option', { value: '__none' }, '팀 없음')));
         }),
@@ -232,17 +232,52 @@ async function tTasks(a, aid, redraw) {
     modal({ title: '👀 학생이 보는 활동지 미리보기', wide: true, actions: [{ label: '닫기', kind: 'primary', value: true }], body: [
       h('p', { class: 'muted small' }, '역할 담당 학생에게 보이는 모습이에요(저장 전 수정 내용도 반영돼요). 역할 담당이 아닌 학생은 읽기만 해요.'),
       h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, '📝 프로젝트 기획 (모든 팀원)'), cfg.planFields.map(f => h('div', { class: 'q' }, h('div', null, f.label), h('div', { class: 'muted small' }, f.hint || '')))),
-      sheetRoles().map(r => { const rt = cfg.roleTasks[r.id] || { tasks: [] }; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 활동지'), rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + t.prompt), h('textarea', { rows: 2, disabled: true, placeholder: t.hint || '' }))) : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.')); })] });
+      sheetRoles().map(r => { const rt = cfg.roleTasks[r.id] || { tasks: [] }; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 활동지'), rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + t.prompt), h('textarea', { rows: 2, disabled: true, placeholder: t.hint || '' }), attachGuess(t) ? badge('📷 사진·PDF', 'info') : null, t.dataFile ? badge('📎 CSV·엑셀', 'info') : null)) : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.')); })] });
   }
   // 캡처·그림 같은 파일을 문항 바로 아래에 올려야 하는 문항인지(교사가 고르지 않았으면 문구로 짐작)
   const attachGuess = t => t.attach != null ? !!t.attach : /캡처|캡쳐|스크린샷|화면|그래프|그림|사진|첨부/.test((t.prompt || '') + (t.hint || ''));
-  const taskRow = (rt, t, i, moveCtl) => h('div', { class: 'q' + (t.leaderOnly ? ' lead-q' : ''), style: { margin: '6px 0' } },
+  let drag = null;
+  async function regenTask(t) {
+    const ask = await promptBox('어떻게 바꿀까요? (비워 두면 비슷한 수준으로 새로 써요)', { title: '✨ AI로 이 문항 다시' });
+    if (ask == null) return;
+    try {
+      const r = await rpc('aiRegenQuestion', { aid, question: { type: 'long', prompt: t.prompt || '프로젝트 과제', rubric: t.hint || '', points: 10 }, instruction: ask });
+      if (!(await confirmBox('이렇게 바꿀까요?\n\n' + r.question.prompt + (r.mock ? '\n\n(API 키가 없어 모의 AI가 만든 예시예요)' : ''), '바꾸기'))) return;
+      t.prompt = r.question.prompt; drawEditor();
+    } catch (e) { toast(e.message, 'bad'); }
+  }
+  const dropOn = (rt, i) => ({
+    ondragover: e => { if (drag && drag.rt === rt) e.preventDefault(); },
+    ondrop: e => { if (!drag || drag.rt !== rt) return; e.preventDefault(); const [x] = rt.tasks.splice(drag.i, 1); rt.tasks.splice(i, 0, x); drag = null; drawEditor(); }
+  });
+  async function importSheet() {
+    const f = await new Promise(res => { const i = h('input', { type: 'file', accept: '.xlsx,.xls' }); i.onchange = () => res(i.files[0]); i.click(); });
+    if (!f) return;
+    try {
+      const r = await readTeamSheet(f, cfg);
+      const n = Object.values(r.tasks).reduce((m, x) => m + x.length, 0), qn = Object.values(r.quiz).reduce((m, x) => m + x.length, 0);
+      const what = [r.planFields ? '기획 칸 ' + r.planFields.length + '개' : '', n ? '프로젝트 과제 ' + n + '개' : '', qn ? '이해도 문항 ' + qn + '개' : ''].filter(Boolean).join(', ');
+      if (!(await confirmBox('엑셀의 ' + what + '로 바꿀까요?\n파일에 있는 역할만 바뀌어요. 학생이 이미 작성한 칸은 순서대로 연결돼요.' + (r.warns.length ? '\n\n확인 필요: ' + r.warns.slice(0, 4).join(' / ') : ''), '바꾸기', 'danger'))) return;
+      if (r.planFields) cfg.planFields = r.planFields;
+      for (const id of new Set([...Object.keys(r.tasks), ...Object.keys(r.quiz)])) {
+        const rt = cfg.roleTasks[id] = cfg.roleTasks[id] || { tasks: [], quiz: [] };
+        if (r.tasks[id]) rt.tasks = r.tasks[id];
+        if (r.quiz[id]) rt.quiz = r.quiz[id];
+      }
+      drawEditor(); toast('엑셀 내용을 옮겼어요. 확인한 뒤 [💾 프로젝트 과제 저장]을 눌러 주세요.', 'ok', 9000);
+    } catch (e) { toast(e.message, 'bad', 9000); }
+  }
+  const taskRow = (rt, t, i, moveCtl) => h('div', Object.assign({ class: 'q' + (t.leaderOnly ? ' lead-q' : ''), style: { margin: '6px 0' } }, dropOn(rt, i)),
     h('div', { class: 'row' }, h('textarea', { rows: 2, class: 'grow', placeholder: t.leaderOnly ? '조장 점검 칸 제목 예) (조장) 코랩 실행 점검 결과' : '과제 내용', onInput: e => t.prompt = e.target.value }, t.prompt), h('input', { class: 'input', style: { width: '200px' }, placeholder: '힌트', value: t.hint || '', onInput: e => t.hint = e.target.value }), moveCtl(rt.tasks, i, 'tasks'), h('button', { class: 'btn sm danger', onclick: () => { rt.tasks.splice(i, 1); drawEditor(); } }, '✕')),
     h('div', { class: 'row small', style: { marginTop: '4px' } },
+      h('span', { class: 'btn sm', draggable: 'true', title: '끌어서 순서 바꾸기', style: { cursor: 'grab' }, ondragstart: e => { drag = { rt, i }; e.dataTransfer.setData('text/plain', String(i)); } }, '⠿ 끌어서 이동'),
+      h('button', { class: 'btn sm', onclick: () => { rt.tasks.splice(i + 1, 0, JSON.parse(JSON.stringify(t))); drawEditor(); } }, '⧉ 복제'),
+      h('button', { class: 'btn sm', onclick: () => regenTask(t) }, '✨ AI로 이 문항 다시'),
       h('select', { 'aria-label': '칸 종류', onchange: e => { t.type = e.target.value; drawEditor(); } }, [['text', '서술 칸'], ['url', '링크(URL) 칸'], ['select', '선택 칸']].map(([v, l]) => h('option', { value: v, selected: (t.type || 'text') === v }, l))),
       t.type === 'select' ? h('input', { class: 'input grow', placeholder: '선택지를 쉼표로 구분 예) 오류 없이 정상 실행됨, 오류가 있어 수정함', value: (t.options || []).join(', '), onInput: e => { t.options = e.target.value.split(',').map(x => x.trim()).filter(Boolean); } }) : null,
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!t.required, onchange: e => { t.required = e.target.checked; } }), ' 필수'),
-      h('label', { class: 'chk', title: '학생이 이 문항 바로 아래에 캡처·그림 파일을 올릴 수 있어요(보고서에는 그림 그대로 들어가요)' }, h('input', { type: 'checkbox', checked: attachGuess(t), onchange: e => { t.attach = e.target.checked; } }), ' 📎 캡처·파일 첨부'),
+      h('label', { class: 'chk', title: '학생이 이 문항 바로 아래에 캡처·그림 파일을 올릴 수 있어요(보고서에는 그림 그대로 들어가요)' }, h('input', { type: 'checkbox', checked: attachGuess(t), onchange: e => { t.attach = e.target.checked; } }), ' 📷 사진·PDF 올리기'),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!t.dataFile, onchange: e => { t.dataFile = e.target.checked ? true : undefined; } }), ' 📎 CSV·엑셀 올리기'),
       h('label', { class: 'chk', title: '체크하면 조장만 쓸 수 있는 점검 칸이 돼요' }, h('input', { type: 'checkbox', checked: !!t.leaderOnly, onchange: e => { t.leaderOnly = e.target.checked; drawEditor(); } }), ' 🧐 조장만 작성(점검 칸)')));
   const addColab = (rt, role) => {
     rt.tasks.push(
@@ -255,7 +290,7 @@ async function tTasks(a, aid, redraw) {
   function drawEditor() {
     drawOverview();
     mount(box,
-      h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, '기획 페이지 칸 (모든 팀원이 함께 작성)'), cfg.planFields.map((f, i) => h('div', { class: 'row', style: { marginBottom: '6px' } }, h('input', { class: 'input grow', value: f.label, onInput: e => f.label = e.target.value }), h('input', { class: 'input grow', value: f.hint, placeholder: '힌트', onInput: e => f.hint = e.target.value }), h('button', { class: 'btn sm danger', onclick: () => { cfg.planFields.splice(i, 1); drawEditor(); } }, '✕'))), h('button', { class: 'btn sm', onclick: () => { cfg.planFields.push({ id: 'pf' + Math.random().toString(36).slice(2, 5), label: '새 칸', hint: '' }); drawEditor(); } }, '+ 칸 추가')),
+      h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h3', null, '기획 페이지 칸 (모든 팀원이 함께 작성)'), cfg.planFields.map((f, i) => h('div', { class: 'row', style: { marginBottom: '6px' } }, h('input', { class: 'input grow', value: f.label, onInput: e => f.label = e.target.value }), h('input', { class: 'input grow', value: f.hint, placeholder: '힌트', onInput: e => f.hint = e.target.value }), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!f.attach, onchange: e => { f.attach = e.target.checked ? true : undefined; } }), ' 📷 사진'), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: !!f.dataFile, onchange: e => { f.dataFile = e.target.checked ? true : undefined; } }), ' 📎 파일'), h('button', { class: 'btn sm danger', onclick: () => { cfg.planFields.splice(i, 1); drawEditor(); } }, '✕'))), h('button', { class: 'btn sm', onclick: () => { cfg.planFields.push({ id: 'pf' + Math.random().toString(36).slice(2, 5), label: '새 칸', hint: '' }); drawEditor(); } }, '+ 칸 추가')),
       h('div', { class: 'card', style: { marginBottom: '10px' } }, h('div', { class: 'row sp' }, h('div', null, h('b', null, '🧐 조장 점검 칸'), h('div', { class: 'muted small' }, '조장이 팀원이 한 내용(코랩 실행 결과 등)을 점검하는 칸이에요. 켜 두면 조장이 아닌 역할의 활동지 끝에 [점검 결과 선택·오류와 수정 내용·(링크 칸이 있으면) 수정 후 링크]가 자동으로 붙어요. 아래에서 직접 만든 조장 점검 칸이 있는 역할에는 붙지 않아요.')), h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: cfg.leaderCheck !== false, onchange: async e => { try { cfg.leaderCheck = e.target.checked; await saveTeam(aid, { leaderCheck: cfg.leaderCheck }); toast(cfg.leaderCheck ? '조장 점검 칸을 켰어요' : '조장 점검 칸을 껐어요', 'ok'); } catch (er) { toast(er.message, 'bad'); } } }), ' 자동 추가'))),
       h('div', { class: 'note', style: { marginBottom: '10px' } }, '조장(프로젝트 매니저)은 별도 활동지가 없어요. 조장은 기획 페이지와 팀원 활동지 점검(조장 점검 칸)·제출을 맡아요. 조장 역할의 이해도 문항은 🧪 이해도 문항 탭에서 만들어요.'),
       sheetRoles().map(r => {
@@ -302,6 +337,9 @@ async function tTasks(a, aid, redraw) {
       h('div', { class: 'grid g2' },
         h('div', { class: 'card' }, h('b', null, '① 평가계획서로 AI가 프로젝트 과제 생성'), h('p', { class: 'muted small' }, a.plan ? '⚙ 기본설정의 "평가 계획 내용"(' + a.plan.length + '자)을 바탕으로 해요.' : '⚠ 먼저 ⚙ 기본설정 탭에서 평가계획서를 올려 주세요.'), h('button', { class: 'btn hot', onclick: () => gen('ai') }, '✨ 계획서로 프로젝트 과제 만들기')),
         h('div', { class: 'card' }, h('b', null, '② 프로젝트 과제(문제) 파일을 올려 역할별로 나누기'), h('p', { class: 'muted small' }, '교사가 만든 프로젝트 문제·과제 파일(docx·txt·xlsx)을 읽어 올린 내용을 그대로 살려 역할별로 나눠요.'), up))),
+    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '📄 엑셀로 직접 문제 구성하기 (AI·API 키 없이)'),
+      h('p', { class: 'muted small' }, '양식을 내려받으면 지금 과제가 채워져 있어요. 고치거나 새로 써서 올리면 그대로 과제가 돼요. 사진·PDF, CSV·엑셀 올리기 칸은 O 표시로 정해요.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => downloadTeamTemplate(cfg).catch(e => toast(e.message, 'bad')) }, '📥 문제 엑셀 양식'), h('button', { class: 'btn hot', onclick: importSheet }, '📤 엑셀로 과제 바로 만들기'))),
     h('div', { style: { marginTop: '14px' } }, box),
     h('div', { style: { position: 'sticky', bottom: '12px', marginTop: '12px' } }, h('button', { class: 'btn primary', onclick: async () => { try { await saveTeam(aid, { planFields: cfg.planFields, roleTasks: cfg.roleTasks, genMode: mode }); Object.keys(savedRT).forEach(k => delete savedRT[k]); Object.assign(savedRT, JSON.parse(JSON.stringify(cfg.roleTasks))); toast('프로젝트 과제를 저장했어요.', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 프로젝트 과제 저장')));
 }

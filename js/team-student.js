@@ -1,6 +1,6 @@
 import { h, mount, toast, modal, confirmBox, promptBox, loadingEl, badge, ring, confetti, fmtDate, debounce, download, safeLink } from './ui.js';
 import { rpc, rpcSWR, uploadFile, fileDataUrl, fileBlob } from './api.js';
-import { domToPdf } from './files.js';
+import { domToPdf, fileButtons } from './files.js';
 import { getUser } from './main.js';
 import { recCard } from './recorder.js';
 
@@ -29,7 +29,8 @@ export async function teamView(root, aid, pageId) {
   async function render() {
     sig = phaseSig(); refs = {};
     if (pageId === 'setup') return mount(root, header(), navBar(), setupPage());
-    if (!st.myTeam || (!st.myTeam.open && st.phase !== 'closed')) return mount(root, header(), navBar(), notOpenCard());
+    // 진로를 입력하고 팀이 편성된 뒤에 프로젝트로 들어가요
+    if (!st.myTeam || (!st.myTeam.open && st.phase !== 'closed') || (!st.profile && inRolePhase())) return mount(root, header(), navBar(), notOpenCard());
     return mount(root, header(), navBar(), await workspace());
   }
 
@@ -50,7 +51,8 @@ export async function teamView(root, aid, pageId) {
   }
   function notOpenCard() {
     const t = st.myTeam, left = t ? t.members.filter(m => !(t.roles[m] || []).length) : [];
-    const why = st.phase === 'profile' ? '진로 입력 기간이에요. 선생님이 팀을 편성하면 팀이 정해져요.'
+    const why = !st.profile && st.phase !== 'running' && st.phase !== 'closed' ? '먼저 진로와 역할을 입력해 주세요.'
+      : st.phase === 'profile' ? '진로 입력 기간이에요. 선생님이 팀을 편성하면 팀이 정해져요.'
       : !t ? '아직 팀이 정해지지 않았어요. 선생님이 팀을 편성하면 알려 드려요.'
       : left.length ? '팀원 모두가 역할을 고르면 프로젝트가 열려요. (아직 고르지 않은 팀원 ' + left.length + '명: ' + left.join(', ') + ')'
       : '곧 열려요. 잠시만 기다려 주세요.';
@@ -61,19 +63,40 @@ export async function teamView(root, aid, pageId) {
     const head = h('div', { class: 'card' }, h('h2', null, '🧭 진로·역할 선택'), stepBadges(),
       t && t.open ? h('div', { class: 'row' }, h('span', { class: 'ok' }, '🎉 우리 팀 프로젝트가 열렸어요!'), h('a', { class: 'btn hot', href: '#/team/' + aid }, '🚀 프로젝트 열기'))
         : h('p', { class: 'muted small' }, '① 진로 입력 → ② 선생님이 팀 편성 → ③ 팀원 모두 역할 선택 → 프로젝트가 열려요. 역할은 한 사람이 최대 ' + (st.cfg.maxRolesPerStudent || 2) + '개 맡을 수 있어요.'));
-    const prof = ['profile', 'forming'].includes(st.phase) ? profileForm()
-      : (st.profile ? h('div', { class: 'card' }, h('b', null, '🧭 내 진로'), h('p', null, st.profile.field + ' · ' + st.profile.major)) : null);
+    const editable = st.phase === 'profile' || st.phase === 'forming' || st.phase === 'roles';
+    const prof = editable ? profileForm()
+      : h('div', { class: 'card', style: { marginTop: '14px' } }, h('b', null, '🧭 내 진로와 역할'),
+        h('p', null, st.profile ? st.profile.field + ' · ' + st.profile.major : '입력한 진로가 없어요'),
+        h('p', null, '역할: ' + (myRoles().map(roleName).join(', ') || '없음')),
+        h('p', { class: 'muted small' }, '프로젝트가 이미 시작되어 여기서는 바꿀 수 없어요.'));
     const team = !t ? h('div', { class: 'card center' }, h('h3', null, '팀 편성을 기다리고 있어요 ⏳'), h('p', { class: 'muted' }, '선생님이 팀을 만들면 여기에 나타나요. (이 화면은 자동으로 바뀌어요)')) : null;
     return h('div', null, head, prof, team, t && inRolePhase() ? rolesStep() : null, classOverview());
   }
 
   // ── 1. 진로 입력 ──
   function profileForm() {
+    // 팀이 정해지기 전에는 희망 역할도 함께 고른다(팀이 정해진 뒤에는 아래 '역할 선택'에서 바꿈)
+    const needRole = !st.myTeam && st.cfg.roles.length > 0, maxR = st.cfg.maxRolesPerStudent || 2;
+    const sel = new Set((st.profile && st.profile.roles) || []);
+    let ack = !!(st.profile && st.profile.ack);
+    const pick = h('div');
+    const drawPick = () => mount(pick, h('h3', { style: { marginTop: '14px' } }, '🎭 하고 싶은 역할 (최대 ' + maxR + '개, 지금 ' + sel.size + '개)'),
+      h('div', { class: 'grid g3' }, st.cfg.roles.map(r => h('div', { class: 'role-card' + (sel.has(r.id) ? ' sel' : ''), tabindex: 0, role: 'checkbox', 'aria-checked': sel.has(r.id), onclick: () => {
+        if (sel.has(r.id)) sel.delete(r.id); else { if (sel.size >= maxR) return toast('역할은 최대 ' + maxR + '개까지 고를 수 있어요.', 'bad'); sel.add(r.id); }
+        drawPick();
+      } }, h('b', null, r.name, r.leader ? ' (조장)' : ''), h('div', { class: 'muted small' }, r.desc), sel.has(r.id) ? h('div', { class: 'ok small' }, '✔ 선택함') : null))),
+      h('details', { style: { margin: '8px 0' } }, h('summary', null, '📖 역할 안내 읽기'), st.cfg.roles.map(r => h('div', null, h('b', null, r.name), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit', margin: '2px 0 8px' } }, r.guide || r.desc)))),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: ack, onchange: e => { ack = e.target.checked; } }), ' 역할 안내를 읽었어요'),
+      h('p', { class: 'muted small' }, '팀이 편성되면 고른 역할이 배정돼요. 정원이 차면 그때 다시 고를 수 있어요.'));
+    if (needRole) drawPick();
     const f = h('input', { class: 'input', value: st.profile ? st.profile.field : '', placeholder: '예) 의료·보건, 컴퓨터·AI, 환경·에너지', maxlength: 60 });
     const m = h('input', { class: 'input', value: st.profile ? st.profile.major : '', placeholder: '예) 간호학과, 인공지능학과', maxlength: 60 });
     return h('div', { class: 'card' }, h('h2', null, '🧭 나의 진로를 알려 주세요'), h('p', { class: 'muted' }, '비슷한 진로의 친구들과 한 팀이 되도록 AI가 도와줘요. 나중에 바뀌어도 괜찮아요!'),
-      h('label', { class: 'lbl' }, '진로 분야'), f, h('label', { class: 'lbl' }, '희망 학과'), m,
-      h('button', { class: 'btn primary', style: { marginTop: '14px' }, onclick: async () => { try { await rpc('tmProfileSave', { aid, field: f.value, major: m.value }); toast('저장했어요 ✨', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, st.profile ? '수정하기' : '저장하기'),
+      h('label', { class: 'lbl' }, '진로 분야'), f, h('label', { class: 'lbl' }, '희망 학과'), m, needRole ? pick : null,
+      h('button', { class: 'btn primary', style: { marginTop: '14px' }, onclick: async () => { try {
+        if (needRole && !sel.size) return toast('하고 싶은 역할을 1개 이상 골라 주세요.', 'bad');
+        if (needRole && !ack) return toast('역할 안내를 읽고 확인란에 표시해 주세요.', 'bad');
+        await rpc('tmProfileSave', Object.assign({ aid, field: f.value, major: m.value }, needRole ? { roleIds: [...sel], ack } : {})); toast('저장했어요 ✨', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, st.profile ? '수정하기' : '저장하기'),
       st.profile ? h('p', { class: 'ok small' }, '✔ 입력 완료! 선생님이 팀을 편성하면 알려 드릴게요.') : null);
   }
 
@@ -204,9 +227,9 @@ export async function teamView(root, aid, pageId) {
       if (f.leaderOnly && !leadHead) { leadHead = true; wrap.append(h('h3', { class: 'lead-head' }, '🧐 조장 점검 ', h('span', { class: 'muted small' }, t.iAmLeader ? '(조장인 내가 쓰는 칸이에요)' : '(조장만 쓸 수 있어요. 담당 학생은 조장의 점검 결과를 읽어요)'))); }
       paintLink();
       fieldNo++;
-      wrap.append(meta.card = h('div', { class: 'field lp-field' + (can ? '' : ' locked') + (f.leaderOnly ? ' lead-field' : '') + (String(cur.v || '').trim() ? ' done' : ''), style: { '--i': fieldNo - 1 } }, h('label', { class: 'lbl' }, h('span', { class: 'lp-fno', 'aria-hidden': 'true' }, fieldNo), f.label, f.required ? ' ' : '', f.required ? badge('필수', 'warn') : null), ta, linkBox, who, f.attach ? fieldFilesBox(p, f, can) : null));
+      wrap.append(meta.card = h('div', { class: 'field lp-field' + (can ? '' : ' locked') + (f.leaderOnly ? ' lead-field' : '') + (String(cur.v || '').trim() ? ' done' : ''), style: { '--i': fieldNo - 1 } }, h('label', { class: 'lbl' }, h('span', { class: 'lp-fno', 'aria-hidden': 'true' }, fieldNo), f.label, f.required ? ' ' : '', f.required ? badge('필수', 'warn') : null), ta, linkBox, who, f.attach || f.dataFile ? fieldFilesBox(p, f, can) : null));
     });
-    if (!p.open && !p.fields.some(f => f.attach)) wrap.append(filesBox(p, perm));   // 문항 아래에 올리는 칸이 없는 페이지만 맨 아래에 모아서 올림
+    if (!p.open && !p.fields.some(f => f.attach || f.dataFile)) wrap.append(filesBox(p, perm));   // 문항 아래에 올리는 칸이 없는 페이지만 맨 아래에 모아서 올림
     paintPresence(); paintPageProg(wrap);
     return wrap;
   }
@@ -249,17 +272,19 @@ export async function teamView(root, aid, pageId) {
       for (const fl of files) {
         const del = can ? h('button', { class: 'btn sm', 'aria-label': '이 파일 빼기', onclick: async () => { try { await rpc('tmDetach', { aid, page: p.id, fileId: fl.id }); st = await rpc('tmPoll', { aid }); draw(); } catch (e) { toast(e.message, 'bad'); } } }, '✕ 빼기') : null;
         if (/^image\//.test(fl.mime)) { let src = ''; try { src = await fileDataUrl(fl.id); } catch (e) { } items.push(h('div', null, h('img', { alt: fl.name, src }), h('div', { class: 'small muted' }, fl.by), del)); }
-        else items.push(h('div', null, h('div', { class: 'small' }, '📄 ' + fl.name), h('div', { class: 'small muted' }, fl.by), del));
+        else items.push(h('div', null, fileButtons([fl]), h('div', { class: 'small muted' }, fl.by), del));
       }
       mount(list, ...items);
     }
-    const inp = h('input', { type: 'file', accept: 'image/*,application/pdf', disabled: !can, 'aria-label': '캡처·파일 올리기', onchange: async () => {
+    const accept = [f.attach ? 'image/*,application/pdf' : '', f.dataFile ? '.csv,.xlsx,.xls' : ''].filter(Boolean).join(',');
+    const what = [f.attach ? '사진·PDF' : '', f.dataFile ? 'CSV·엑셀' : ''].filter(Boolean).join(' / ');
+    const inp = h('input', { type: 'file', accept, disabled: !can, 'aria-label': what + ' 올리기', onchange: async () => {
       const file = inp.files[0]; if (!file) return;
-      try { const r = await uploadFile(file, { kind: 'teamfile', aid, team: st.myTeam.id }); await rpc('tmAttach', { aid, page: p.id, fileId: r.id, field: f.id }); toast('이 문항에 파일을 붙였어요 📎', 'ok'); st = await rpc('tmPoll', { aid }); draw(); } catch (e) { toast(e.message, 'bad'); }
+      try { const kind = f.dataFile && /\.(csv|xlsx|xls)$/i.test(file.name) ? 'qdata' : 'teamfile'; const r = await uploadFile(file, { kind, aid, team: st.myTeam.id }); await rpc('tmAttach', { aid, page: p.id, fileId: r.id, field: f.id }); toast('이 문항에 파일을 붙였어요 📎', 'ok'); st = await rpc('tmPoll', { aid }); draw(); } catch (e) { toast(e.message, 'bad'); }
       inp.value = '';
     } });
     draw();
-    return h('div', { class: 'attach-box', style: { margin: '6px 0' } }, h('div', { class: 'row small' }, h('b', null, '📎 이 문항의 캡처·파일'), countEl), inp, list);
+    return h('div', { class: 'attach-box', style: { margin: '6px 0' } }, h('div', { class: 'row small' }, h('b', null, '📎 이 문항의 파일 (' + what + ')'), countEl), inp, list);
   }
   function filesBox(p, perm) {
     const files = (st.myTeam.pageFiles || {})[p.id] || [];

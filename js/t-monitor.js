@@ -1,4 +1,5 @@
 import { h, mount, toast, modal, promptBox, badge, loadingEl, fmtDur, fmtTime, fmtDate, safeLink, clear, classBar, curCls, inCls } from './ui.js';
+import { fileButtons } from './files.js';
 import { rpc, fileDataUrl } from './api.js';
 import { timeAdjustDialog } from './t-timeadj.js';
 
@@ -77,7 +78,7 @@ export async function studentModal(aid, sid, hooks = {}) {
         async function act(e, a) { try { await rpc('eventAct', { aid, sid, eventId: e.id, act: a }); refresh(); hooks.onChange && hooks.onChange(); } catch (er) { toast(er.message, 'bad'); } }
         const stages = await Promise.all(d.stages.map(async (s, i) => h('div', { class: 'card', style: { marginBottom: '10px', borderColor: i === d.nav.cur ? 'var(--c1)' : '' } },
           h('div', { class: 'row' }, h('b', null, (i + 1) + '. ' + s.title), s.mode === 'ai' ? badge('🤖 AI', 'ai') : badge('🔒'), i === d.nav.cur ? badge('현재 위치', 'info') : null, i < d.nav.floor ? badge('잠김(완료)') : i > d.nav.max ? badge('아직 안 열림') : null),
-          s.questions.map((q, qi) => h('div', { class: 'q', style: { margin: '8px 0' } }, h('div', { class: 'small' }, 'Q' + (qi + 1) + '. ' + q.prompt), h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(d.answers[q.id])] != null ? q.choices[Number(d.answers[q.id])] : '(무응답)') : (d.answers[q.id] || h('span', { class: 'muted' }, '(아직 비어 있음)')), photoThumbs((d.photos || {})[q.id])))),
+          s.questions.map((q, qi) => h('div', { class: 'q', style: { margin: '8px 0' } }, h('div', { class: 'small' }, 'Q' + (qi + 1) + '. ' + q.prompt), h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '6px' } }, q.type === 'mcq' ? (q.choices && q.choices[Number(d.answers[q.id])] != null ? q.choices[Number(d.answers[q.id])] : '(무응답)') : (d.answers[q.id] || h('span', { class: 'muted' }, '(아직 비어 있음)')), photoThumbs((d.photos || {})[q.id]), fileButtons((d.files || {})[q.id])))),
           d.evidence[s.id] ? h('div', { class: 'ai-zone' }, h('b', null, 'AI 활용 기록'), d.evidence[s.id].links.length ? h('div', null, '링크: ', d.evidence[s.id].links.map(l => [safeLink(l), ' '])) : null, d.evidence[s.id].prompt ? h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, '핵심 프롬프트: ' + d.evidence[s.id].prompt) : null, h('div', { class: 'thumbs' }, await Promise.all(d.evidence[s.id].images.map(async id => h('img', { alt: '프롬프트 캡처', src: await fileDataUrl(id).catch(() => '') }))))) : null)));
         const sc = h('div', { class: 'row small muted', style: { marginBottom: '8px' } }, badge(d.status === 'submitted' ? '제출 완료' : '작성 중', d.status === 'submitted' ? 'ok' : ''), '마지막 저장 ' + fmtTime(d.savedAt), d.beat ? '· 마지막 신호 ' + Math.round((d.serverNow - d.beat.t) / 1000) + '초 전' : '', d.beat && d.beat.away ? badge('이탈 중', 'bad') : null, '· 차감 합계 −' + d.deduct.total + '점');
         mount(body, sc, h('h3', null, '이탈 사건'), events, h('h3', { style: { marginTop: '14px' } }, '작성 내용 (읽기 전용)'), stages);
