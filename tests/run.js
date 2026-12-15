@@ -886,9 +886,12 @@ test('팀 프로젝트: 역할 선택 단계에서 팀원이 모두 역할을 �
   const members = tm.members; for (const m of members) if (!cookies[m]) cookies[m] = (await call('demoLogin', { role: 's', sid: m })).cookie;
   for (let i = 0; i < members.length; i++) {
     const m = members[i]; await call('tmAck', { aid }, cookies[m]);
-    const before = (await call('tmPoll', { aid }, cookies[members[0]])).body.myTeam.open;
-    if (i < members.length - 1) assert.strictEqual(before, false, '한 명이라도 역할이 없으면 닫혀 있음');
+    const before = (await call('tmPoll', { aid }, cookies[m])).body.myTeam;
+    assert.strictEqual(before.open, false, '내 역할을 고르기 전에는 내 활동지가 닫혀 있음');
     const pr = await call('tmPickRole', { aid, roleIds: [ad.team.roles[i % ad.team.roles.length].id] }, cookies[m]); assert.strictEqual(pr.status, 200, JSON.stringify(pr.body));
+    const mineNow = (await call('tmPoll', { aid }, cookies[m])).body.myTeam;
+    assert.strictEqual(mineNow.open, true, '내 역할을 고르면 팀원이 다 고르지 않아도 내 활동지가 열림');
+    assert.strictEqual(mineNow.allPicked, i === members.length - 1, '팀원 모두가 고르면 allPicked');
   }
   const after = (await call('tmPoll', { aid }, cookies[members[0]])).body; assert.strictEqual(after.phase, 'roles', '교사가 단계를 바꾸지 않았어도');
   assert.strictEqual(after.myTeam.open, true, '팀원 모두가 역할을 정하면 프로젝트가 열림');

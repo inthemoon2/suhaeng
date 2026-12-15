@@ -12,6 +12,12 @@ export async function teamView(root, aid, pageId) {
   let timer = null, sig = '', refs = {}, presT = null, focusKey = null, destroyed = false;
   const roleName = id => (st.cfg.roles.find(r => r.id === id) || {}).name || id;
   const myRoles = () => (st.myTeam && st.myTeam.roles[me]) || [];
+  // 내 역할 활동지(역할을 고르지 않았으면 기획 페이지)의 주소
+  const myPageHash = () => {
+    const t = st.myTeam, p = t && t.pages.find(x => !x.open && myRoles().includes(x.roleId));
+    return '#/team/' + aid + '/' + (p ? p.id : 'plan');
+  };
+  const goMyPage = () => { toast('역할을 정했어요! 내 활동지로 이동할게요 🚀', 'ok'); location.hash = myPageHash(); };
 
   const header = () => h('section', { class: 'lp-team-hero' },
     h('div', { class: 'lp-shapes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
@@ -47,22 +53,22 @@ export async function teamView(root, aid, pageId) {
   function stepBadges() {
     const t = st.myTeam, picked = !!(t && (myRoles().length || t.open));
     const b = (ok, label) => h('span', { class: 'badge ' + (ok ? 'ok' : 'warn') }, (ok ? '✔ ' : '○ ') + label);
-    return h('div', { class: 'row', style: { margin: '8px 0' } }, b(!!st.profile, '진로 입력'), b(!!t, '팀 편성'), b(picked, '내 역할 선택'), b(!!(t && t.open), '프로젝트 열림'));
+    return h('div', { class: 'row', style: { margin: '8px 0' } }, b(!!st.profile, '진로 입력'), b(!!t, '팀 편성'), b(picked, '내 역할 선택'), b(!!(t && t.open), '내 활동지 열림'));
   }
   function notOpenCard() {
     const t = st.myTeam, left = t ? t.members.filter(m => !(t.roles[m] || []).length) : [];
     const why = !st.profile && st.phase !== 'running' && st.phase !== 'closed' ? '먼저 진로와 역할을 입력해 주세요.'
       : st.phase === 'profile' ? '진로 입력 기간이에요. 선생님이 팀을 편성하면 팀이 정해져요.'
       : !t ? '아직 팀이 정해지지 않았어요. 선생님이 팀을 편성하면 알려 드려요.'
-      : left.length ? '팀원 모두가 역할을 고르면 프로젝트가 열려요. (아직 고르지 않은 팀원 ' + left.length + '명: ' + left.join(', ') + ')'
+      : left.length ? '먼저 내 역할을 골라 주세요. (아직 고르지 않은 팀원 ' + left.length + '명: ' + left.join(', ') + ')'
       : '곧 열려요. 잠시만 기다려 주세요.';
     return h('div', { class: 'card center' }, h('h2', null, '🚀 프로젝트가 아직 열리지 않았어요'), stepBadges(), h('p', { class: 'muted' }, why), h('a', { class: 'btn primary', href: '#/team/' + aid + '/setup' }, '🧭 진로·역할 선택하러 가기'), h('p', { class: 'muted small' }, '(이 화면은 자동으로 바뀌어요)'));
   }
   function setupPage() {
     const t = st.myTeam;
     const head = h('div', { class: 'card' }, h('h2', null, '🧭 진로·역할 선택'), stepBadges(),
-      t && t.open ? h('div', { class: 'row' }, h('span', { class: 'ok' }, '🎉 우리 팀 프로젝트가 열렸어요!'), h('a', { class: 'btn hot', href: '#/team/' + aid }, '🚀 프로젝트 열기'))
-        : h('p', { class: 'muted small' }, '① 진로 입력 → ② 선생님이 팀 편성 → ③ 팀원 모두 역할 선택 → 프로젝트가 열려요. 역할은 한 사람이 최대 ' + (st.cfg.maxRolesPerStudent || 2) + '개 맡을 수 있어요.'));
+      t && t.open ? h('div', { class: 'row' }, h('span', { class: 'ok' }, '🎉 내 활동지가 열렸어요!'), h('a', { class: 'btn hot', href: myPageHash() }, '📝 내 활동지로 가기'))
+        : h('p', { class: 'muted small' }, '① 진로 입력 → ② 선생님이 팀 편성 → ③ 내 역할 선택 → 내 활동지로 이동해요. 역할은 한 사람이 최대 ' + (st.cfg.maxRolesPerStudent || 2) + '개 맡을 수 있어요.'));
     const editable = st.phase === 'profile' || st.phase === 'forming' || st.phase === 'roles';
     const prof = editable ? profileForm()
       : h('div', { class: 'card', style: { marginTop: '14px' } }, h('b', null, '🧭 내 진로와 역할'),
@@ -125,7 +131,7 @@ export async function teamView(root, aid, pageId) {
         } },
           h('b', null, r.name), h('div', { class: 'muted small' }, r.desc), h('div', { class: 'small ' + (full ? 'bad' : 'muted') }, (hs.length + (sel.has(r.id) ? 1 : 0)) + '/' + maxP + '명' + (hs.length ? ' · ' + hs.join(', ') : '')), sel.has(r.id) ? h('div', { class: 'ok small' }, '✔ 내가 선택') : null);
       })),
-        h('button', { class: 'btn primary', style: { marginTop: '12px' }, disabled: !acked, onclick: async () => { try { await rpc('tmPickRole', { aid, roleIds: [...sel] }); toast('역할을 저장했어요 ✅', 'ok'); st = await rpc('tmPoll', { aid }); render(); } catch (e) { toast(e.message, 'bad'); } } }, '이 역할로 정했어요'));
+        h('button', { class: 'btn primary', style: { marginTop: '12px' }, disabled: !acked, onclick: async () => { try { await rpc('tmPickRole', { aid, roleIds: [...sel] }); st = await rpc('tmPoll', { aid }); if (sel.size && st.myTeam && st.myTeam.open) return goMyPage(); toast('역할을 저장했어요 ✅', 'ok'); render(); } catch (e) { toast(e.message, 'bad'); } } }, '이 역할로 정했어요'));
     }
     drawPick();
     return h('div', { class: 'card', style: { marginTop: '14px' } }, h('h2', null, '🎭 역할 안내를 읽고 내 역할을 골라요'),
@@ -153,7 +159,7 @@ export async function teamView(root, aid, pageId) {
     const out = h('div', null,
       h('div', { class: 'row', style: { marginBottom: '8px' } }, h('span', { class: 'muted small' }, '팀원:'), t.members.map(m => h('span', { class: 'member' + (m === me ? ' me' : '') }, m + ' · ' + ((t.roles[m] || []).map(roleName).join('·') || '역할 없음')))),
       h('div', { class: 'page-tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', { class: 'page-tab' + (id === cur ? ' on' : ''), role: 'tab', onclick: () => { location.hash = '#/team/' + aid + '/' + id; } }, label))),
-      inRolePhase() ? h('div', { class: 'note ok' }, '🎉 우리 팀 모두가 역할을 정했어요! 프로젝트 기획 페이지가 열렸어요. 역할을 바꾸고 싶으면 [🎭 역할 확인·변경] 탭에서 바꿀 수 있어요.') : null,
+      inRolePhase() ? h('div', { class: 'note ok' }, '🎉 내 역할을 정했어요! 활동지가 열렸어요. 역할을 바꾸고 싶으면 [🎭 역할 확인·변경] 탭에서 바꿀 수 있어요.') : null,
       t.emptyRoles && t.emptyRoles.length ? h('div', { class: 'note warn' }, '⚠ 아직 프로젝트 과제가 준비되지 않은 역할이 있어요(' + t.emptyRoles.map(roleName).join(', ') + '). 선생님이 문항을 만들면 해당 활동지에 나타나요.') : null,
       t.status === 'submitted' ? h('div', { class: 'note ok' }, '✔ 팀 보고서를 제출했어요. 이제 내용은 수정할 수 없어요.') : null,
       body);

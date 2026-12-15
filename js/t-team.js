@@ -263,11 +263,29 @@ async function tTasks(a, aid, redraw) {
       none ? h('div', { class: 'note bad' }, '⚠ 프로젝트 과제가 없는 역할이 ' + none + '개예요. 과제가 없으면 학생의 해당 활동지 페이지가 비어 있어요. 아래에서 만들어 주세요.') : h('div', { class: 'note ok' }, '✔ 모든 역할에 프로젝트 과제가 있어요.'),
       rows));
   }
+  // 👀 학생이 보는 화면 미리보기: 진로·역할 선택 → 기획 → 내 역할 활동지 → 이해도 문항 (저장 전 수정도 반영, 읽기만)
   function previewStudent() {
-    modal({ title: '👀 학생이 보는 활동지 미리보기', wide: true, actions: [{ label: '닫기', kind: 'primary', value: true }], body: [
-      h('p', { class: 'muted small' }, '역할 담당 학생에게 보이는 모습이에요(저장 전 수정 내용도 반영돼요). 역할 담당이 아닌 학생은 읽기만 해요.'),
-      h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, '📝 프로젝트 기획 (모든 팀원)'), cfg.planFields.map(f => h('div', { class: 'q' }, h('div', null, f.label), h('div', { class: 'muted small' }, f.hint || '')))),
-      sheetRoles().map(r => { const rt = cfg.roleTasks[r.id] || { tasks: [] }; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 활동지'), rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + t.prompt), h('textarea', { rows: 2, disabled: true, placeholder: t.hint || '' }), attachGuess(t) ? badge('📷 사진·PDF', 'info') : null, t.dataFile ? badge('📎 CSV·엑셀', 'info') : null)) : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.')); })] });
+    let cur = 'setup'; const box = h('div'), tabsEl = h('div', { class: 'page-tabs', role: 'tablist' });
+    const roles = sheetRoles();
+    const tabList = () => [['setup', '🧭 진로·역할 선택'], ['plan', '📝 기획 (모두)'], ...roles.map(r => [r.id, '✏️ ' + r.name.replace(/\(.*\)/, '')]), ['quiz', '🧠 이해도 문항']];
+    const noteDis = (t, withFile) => [attachGuess(t) ? badge('📷 사진·PDF 칸', 'info') : null, t.dataFile ? badge('📎 CSV·엑셀 칸', 'info') : null];
+    const view = id => {
+      if (id === 'setup') return h('div', null,
+        h('div', { class: 'card' }, h('h3', null, '🧭 나의 진로를 알려 주세요'), h('label', { class: 'lbl' }, '진로 분야'), h('input', { class: 'input', disabled: true, placeholder: '예) 의료·보건, 컴퓨터·AI' }), h('label', { class: 'lbl' }, '희망 학과'), h('input', { class: 'input', disabled: true, placeholder: '예) 간호학과' }),
+          h('h4', { style: { marginTop: '12px' } }, '🎭 하고 싶은 역할 (최대 ' + (cfg.maxRolesPerStudent || 2) + '개)'),
+          h('div', { class: 'grid g3' }, cfg.roles.map(r => h('div', { class: 'role-card' }, h('b', null, r.name, r.leader ? ' (조장)' : ''), h('div', { class: 'muted small' }, r.desc)))),
+          h('p', { class: 'muted small' }, '학생은 이 화면에서 진로·희망 역할을 저장하고, 팀이 편성되면 역할을 확인·선택한 뒤 자기 활동지로 바로 이동해요.')),
+        h('div', { class: 'card', style: { marginTop: '8px' } }, h('b', null, '🎭 역할 안내'), cfg.roles.map(r => h('details', null, h('summary', null, r.name), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, r.guide || r.desc || '(안내 없음)')))));
+      if (id === 'plan') return h('div', { class: 'card' }, h('b', null, '📝 프로젝트 기획 (모든 팀원이 함께 써요)'), cfg.planFields.length ? cfg.planFields.map((f, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + f.label), f.hint ? h('div', { class: 'muted small' }, f.hint) : null, h('textarea', { rows: 2, disabled: true }), noteDis(f))) : h('p', { class: 'muted small' }, '기획 칸이 없어요.'));
+      if (id === 'quiz') return h('div', null, roles.map(r => { const q = (cfg.roleTasks[r.id] || {}).quiz || []; return h('div', { class: 'card', style: { marginBottom: '8px' } }, h('b', null, r.name + ' 이해도 문항'), q.length ? q.map((x, i) => h('div', { class: 'q' }, h('div', null, (i + 1) + '. ' + (x.prompt || '(빈 문항)')), h('textarea', { rows: 2, disabled: true }))) : h('p', { class: 'muted small' }, '이해도 문항이 아직 없어요.')); }));
+      const r = roles.find(x => x.id === id), rt = cfg.roleTasks[id] || { tasks: [] };
+      return h('div', { class: 'card' }, h('h3', null, r.name + ' 활동지'), r.desc ? h('p', { class: 'muted' }, r.desc) : null, r.guide ? h('details', { class: 'note', open: true }, h('summary', null, '🧭 ' + r.name + ' 역할 안내'), h('pre', { style: { whiteSpace: 'pre-wrap', font: 'inherit' } }, r.guide)) : null,
+        rt.tasks.length ? rt.tasks.map((t, i) => h('div', { class: 'q' + (t.leaderOnly ? ' lead-q' : '') }, h('div', null, (i + 1) + '. ' + t.prompt), t.hint ? h('div', { class: 'muted small' }, t.hint) : null, h('textarea', { rows: 2, disabled: true }), noteDis(t)))
+          : h('p', { class: 'bad small' }, '문항이 아직 없어요 → 학생에게 "준비되지 않았어요" 안내가 나와요.'));
+    };
+    const draw = () => { mount(tabsEl, tabList().map(([id, l]) => h('button', { class: 'page-tab' + (id === cur ? ' on' : ''), role: 'tab', onclick: () => { cur = id; draw(); } }, l))); mount(box, view(cur)); };
+    draw();
+    modal({ title: '👀 학생이 보는 화면 미리보기', wide: true, actions: [{ label: '닫기', kind: 'primary', value: true }], body: [h('p', { class: 'muted small' }, '역할을 고른 학생에게 보이는 모습이에요(저장 전 수정 내용도 반영돼요). 여기서는 입력할 수 없어요.'), tabsEl, box] });
   }
   // 캡처·그림 같은 파일을 문항 바로 아래에 올려야 하는 문항인지(교사가 고르지 않았으면 문구로 짐작)
   const attachGuess = t => t.attach != null ? !!t.attach : /캡처|캡쳐|스크린샷|화면|그래프|그림|사진|첨부/.test((t.prompt || '') + (t.hint || ''));

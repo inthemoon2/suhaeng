@@ -409,6 +409,34 @@ async function editTab(data) {
     } catch (e) { toast(e.message, 'bad'); }
   }
 
+  // 👀 학생이 보는 활동지 미리보기(저장 전 수정 내용도 반영, 읽기만 가능)
+  function previewStudentSheet() {
+    if (!a.stages.length) return toast('활동지에 단계·문항이 아직 없어요.', 'bad');
+    let si = 0; const box = h('div');
+    const TN = { short: '단답형', long: '서술형', mcq: '객관식' };
+    const qView = (q, qi) => {
+      const inputs = q.type === 'mcq' ? h('div', null, (q.choices || []).map(c => h('label', { class: 'choice' }, h('input', { type: 'radio', disabled: true }), c)))
+        : q.type === 'short' ? h('input', { class: 'input', disabled: true, placeholder: '학생이 여기에 답해요' }) : h('textarea', { rows: 4, disabled: true, placeholder: '학생이 여기에 답해요' });
+      return h('div', { class: 'q' }, h('div', { class: 'row sp' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (qi + 1) + '. '), badge(TN[q.type] || q.type), ' ', h('b', null, q.points + '점'))),
+        h('p', { style: { whiteSpace: 'pre-wrap', margin: '6px 0' } }, q.prompt || '(문제 없음)'), inputs,
+        q.photo ? h('div', { class: 'attach-box', style: { margin: '8px 0' } }, h('b', { class: 'small' }, '📷 이 문항의 사진 '), h('input', { type: 'file', disabled: true }), h('span', { class: 'muted small' }, ' 문항당 3장까지')) : null,
+        q.dataFile ? h('div', { class: 'attach-box', style: { margin: '8px 0' } }, h('b', { class: 'small' }, '📎 이 문항의 데이터 파일 '), h('input', { type: 'file', disabled: true }), h('span', { class: 'muted small' }, ' CSV·엑셀, 2개까지')) : null);
+    };
+    function draw() {
+      const st = a.stages[si], ai = st.mode === 'ai', dur = Number(sDur.value) || 0;
+      mount(box,
+        h('div', { class: 'card', style: { marginBottom: '10px' } }, h('h2', { style: { margin: 0 } }, sTitle.value || a.title), sIntro.value ? h('p', { class: 'muted', style: { whiteSpace: 'pre-wrap' } }, sIntro.value) : null,
+          h('div', { class: 'row small muted' }, dur ? '⏱ 제한 시간 ' + dur + '분' : '제한 시간 없음', sPw.value ? ' · 🔑 시작 비밀번호 있음' : '', ' · ', a.stages.length + '단계')),
+        h('div', { class: 'page-tabs', role: 'tablist' }, a.stages.map((x, i) => h('button', { class: 'page-tab' + (i === si ? ' on' : ''), role: 'tab', onclick: () => { si = i; draw(); } }, (x.mode === 'ai' ? '🤖 ' : '🔒 ') + (i + 1) + '단계'))),
+        h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('h3', { style: { margin: 0 } }, st.title || (si + 1) + '단계'), ai ? badge('🤖 생성형 AI 사용 허용', 'info') : badge('🔒 AI 사용 금지 · 다른 창으로 나가면 기록돼요', 'warn')),
+          st.intro ? h('p', { class: 'muted small' }, st.intro) : null,
+          si > 0 || ai ? h('div', { class: 'note', style: { margin: '8px 0' } }, ai ? '🔑 이 단계는 시작 비밀번호를 입력해야 열려요. (학생 화면에서 입력 창이 떠요)' : '이전 단계를 마치면 이 단계가 열려요.') : null,
+          st.questions.length ? st.questions.map((q, qi) => qView(q, qi)) : h('p', { class: 'muted' }, '문항이 없어요.')));
+    }
+    draw();
+    modal({ title: '👀 학생이 보는 활동지 미리보기', wide: true, actions: [{ label: '닫기', kind: 'primary', value: true }], body: [h('p', { class: 'muted small' }, '학생에게 보이는 모습이에요(저장 전 수정 내용도 반영돼요). 정답·채점 기준은 학생에게 보이지 않아요. 여기서는 입력할 수 없어요.'), box] });
+  }
+
   return h('div', null,
     h('div', { class: 'card' }, h('h3', null, '기본 설정'),
       h('div', { class: 'grid g2' }, F('이름', sTitle), F('상태', sStatus)),
@@ -425,6 +453,6 @@ async function editTab(data) {
         h('div', null, h('b', null, '문제 파일'), h('div', { class: 'row' }, a.type === 'report_ai' ? h('button', { class: 'btn sm hot', onclick: importExcel }, '📤 엑셀로 문항 바로 만들기') : h('button', { class: 'btn sm', onclick: () => pickFile('problem', '문제') }, '문제 파일 올리기'), isTeam ? null : h('button', { class: 'btn sm', onclick: () => downloadQuestionTemplate().catch(e => toast(e.message, 'bad')) }, '📥 문제 엑셀 양식'), isTeam || a.type === 'report_ai' ? null : h('button', { class: 'btn sm hot', onclick: importExcel }, '📤 엑셀로 문항 바로 만들기')), probFilesEl)),
       F('평가 계획 내용', sPlan, '파일을 올리면 내용이 여기에 들어가요. 직접 고쳐도 돼요.'),
       !isTeam ? h('div', null, F('AI에게 부탁할 점 (선택)', aiHint), h('button', { class: 'btn hot', id: 'gen-btn', style: { marginTop: '10px' }, onclick: generate }, '✨ AI로 활동지 만들기'), h('p', { class: 'muted small' }, '파일 내용은 학교명·연락처를 지운 뒤 Claude에 전달돼요. 만들어진 활동지는 아래에서 자유롭게 고칠 수 있어요.')) : null),
-    isTeam ? null : h('div', { style: { marginTop: '14px' } }, h('h2', null, '📋 활동지 (단계·문항)'), stagesBox),
-    h('div', { style: { position: 'sticky', bottom: '12px', marginTop: '16px', display: 'flex', gap: '10px' } }, h('button', { class: 'btn primary', onclick: save }, '💾 저장'), data.assess.status === 'draft' ? h('span', { class: 'muted small', style: { alignSelf: 'center' } }, '저장 전에 위의 "상태"를 진행 중으로 바꾸면 학생에게 열려요.') : null));
+    isTeam ? null : h('div', { style: { marginTop: '14px' } }, h('div', { class: 'row sp' }, h('h2', null, '📋 활동지 (단계·문항)'), h('button', { class: 'btn', onclick: previewStudentSheet }, '👀 학생 화면 미리보기')), stagesBox),
+    h('div', { style: { position: 'sticky', bottom: '12px', marginTop: '16px', display: 'flex', gap: '10px' } }, h('button', { class: 'btn primary', onclick: save }, '💾 저장'), isTeam ? null : h('button', { class: 'btn', onclick: previewStudentSheet }, '👀 학생 화면 미리보기'), data.assess.status === 'draft' ? h('span', { class: 'muted small', style: { alignSelf: 'center' } }, '저장 전에 위의 "상태"를 진행 중으로 바꾸면 학생에게 열려요.') : null));
 }
