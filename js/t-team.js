@@ -5,6 +5,27 @@ import { recCard } from './recorder.js';
 
 const PHASES = [['profile', '① 진로 입력'], ['forming', '② 팀 편성'], ['roles', '③ 역할 선택'], ['running', '④ 프로젝트 진행'], ['closed', '⑤ 종료']];
 const saveTeam = async (aid, team) => { await rpc('assessSave', { assess: { id: aid, team } }); };
+// 엑셀 양식을 올려 과제(kind 'tasks': 기획 칸+프로젝트 과제) 또는 이해도 문항(kind 'quiz')을 AI 없이 바로 옮긴다
+async function importTeamSheet(cfg, kind, done) {
+  const f = await new Promise(res => { const i = h('input', { type: 'file', accept: '.xlsx,.xls' }); i.onchange = () => res(i.files[0]); i.click(); });
+  if (!f) return;
+  try {
+    const r = await readTeamSheet(f, cfg);
+    const n = Object.values(r.tasks).reduce((m, x) => m + x.length, 0), qn = Object.values(r.quiz).reduce((m, x) => m + x.length, 0);
+    const what = kind === 'quiz' ? (qn ? '이해도 문항 ' + qn + '개' : '')
+      : [r.planFields ? '기획 칸 ' + r.planFields.length + '개' : '', n ? '프로젝트 과제 ' + n + '개' : ''].filter(Boolean).join(', ');
+    if (!what) throw new Error(kind === 'quiz' ? '엑셀의 "이해도 문항" 시트에 옮길 문제가 없어요.' : '엑셀의 "과제" 시트에 옮길 문제가 없어요.');
+    if (!(await confirmBox('엑셀의 ' + what + '로 바꿀까요?\n파일에 있는 역할만 바뀌어요.' + (kind === 'tasks' ? ' 학생이 이미 작성한 칸은 순서대로 연결돼요.' : '') + (r.warns.length ? '\n\n확인 필요: ' + r.warns.slice(0, 4).join(' / ') : ''), '바꾸기', 'danger'))) return;
+    if (kind === 'tasks' && r.planFields) cfg.planFields = r.planFields;
+    for (const id of Object.keys(kind === 'quiz' ? r.quiz : r.tasks)) {
+      const rt = cfg.roleTasks[id] = cfg.roleTasks[id] || { tasks: [], quiz: [] };
+      if (kind === 'quiz') rt.quiz = r.quiz[id]; else rt.tasks = r.tasks[id];
+    }
+    done(); toast('엑셀 내용을 옮겼어요. 확인한 뒤 저장 버튼을 눌러 주세요.', 'ok', 9000);
+  } catch (e) { toast(e.message, 'bad', 9000); }
+}
+const sheetCard = (title, desc, cfg, kind, done) => h('div', { class: 'card' }, h('b', null, title), h('p', { class: 'muted small' }, desc),
+  h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => downloadTeamTemplate(cfg).catch(e => toast(e.message, 'bad')) }, '📥 문제 엑셀 양식'), h('button', { class: 'btn hot', onclick: () => importTeamSheet(cfg, kind, done) }, '📤 엑셀로 바로 만들기')));
 const F = (label, el, hint) => h('div', null, h('label', { class: 'lbl' }, label), el, hint ? h('div', { class: 'muted small' }, hint) : null);
 
 export async function teamTab(tab, data, aid) {
@@ -166,9 +187,22 @@ async function tTeams(a, aid, redraw) {
     const myTeams = ov.teams.filter(t => t.cls === cls);
     const un = ov.students.filter(s => s.cls === cls && !s.inTeam);
     const roleOpts = r => h('option', { value: r.id }, r.name.replace(/\(.*\)/, ''));
+    // ✍ 진로·희망 역할을 입력한 학생 / 아직 입력하지 않은 학생
+    const clsStud = ov.students.filter(s => s.cls === cls);
+    const done = clsStud.filter(s => s.profile), todo = clsStud.filter(s => !s.profile);
+    const roleNames = s => ((s.profile && s.profile.roles) || []).map(id => (cfg.roles.find(r => r.id === id) || {}).name).filter(Boolean).map(n => n.replace(/\(.*\)/, '')).join(', ');
+    const statusCard = h('div', { class: 'card', style: { marginTop: '12px' } },
+      h('div', { class: 'row sp' }, h('b', null, '✍ 진로·희망 역할 입력 현황'), h('span', { class: 'row' }, badge('입력 완료 ' + done.length + '명', 'ok'), badge('미입력 ' + todo.length + '명', todo.length ? 'warn' : ''))),
+      todo.length ? h('div', { class: 'note warn', style: { margin: '8px 0' } }, '아직 입력하지 않은 학생이 있어요. 이 상태로 자동 편성하면 미입력 학생은 진로 정보 없이(분야 "미입력") 묶여요.') : (clsStud.length ? h('div', { class: 'note ok', style: { margin: '8px 0' } }, '✔ 우리 반 모두가 입력했어요. 팀을 편성해도 좋아요.') : null),
+      h('div', { class: 'grid g2' },
+        h('div', null, h('h4', { style: { margin: '6px 0' } }, '✅ 입력 완료 (' + done.length + ')'),
+          done.length ? done.map(s => h('div', { class: 'row small', style: { margin: '3px 0' } }, h('span', { class: 'member' }, s.sid), h('span', { class: 'grow' }, s.profile.field + ' / ' + s.profile.major), roleNames(s) ? h('span', { class: 'muted' }, '희망: ' + roleNames(s)) : badge('희망 역할 없음', 'warn'), s.inTeam ? badge('팀 있음', 'info') : null)) : h('p', { class: 'muted small' }, '아직 없어요.')),
+        h('div', null, h('div', { class: 'row sp' }, h('h4', { style: { margin: '6px 0' } }, '⏳ 아직 입력 안 함 (' + todo.length + ')'), todo.length ? h('button', { class: 'btn sm', title: '미입력 학번을 복사해 알림 메시지에 붙여 넣을 수 있어요', onclick: async () => { try { await navigator.clipboard.writeText(todo.map(s => s.sid).join(', ')); toast('미입력 학번 ' + todo.length + '개를 복사했어요', 'ok'); } catch (e) { toast('복사하지 못했어요', 'bad'); } } }, '학번 복사') : null),
+          todo.length ? h('div', null, todo.map(s => h('span', { class: 'member', style: { background: 'var(--warn-bg, #fff3d6)' } }, s.sid, s.inTeam ? ' · 팀 있음' : ''))) : h('p', { class: 'muted small' }, '모두 입력했어요 🎉'))));
     mount(board,
       h('div', { class: 'row' }, h('b', null, '반 선택'), h('select', { onchange: e => { cls = e.target.value; drawBoard(); } }, classes.map(c => h('option', { value: c, selected: c === cls }, clsLabel(c)))),
         h('button', { class: 'btn hot', onclick: autoForm }, '🤖 진로·학과 분석으로 팀 자동 편성'), h('button', { class: 'btn sm', onclick: async () => { await rpc('teamEdit', { aid, op: 'add', cls, area: '새 팀' }); redraw(); } }, '+ 빈 팀')),
+      statusCard,
       h('div', { class: 'grid g2', style: { marginTop: '12px' } }, myTeams.map(t => h('div', { class: 'card team-card' },
         h('div', { class: 'row sp' }, h('input', { class: 'input', style: { fontWeight: 800 }, value: t.area, onchange: async e => { await rpc('teamEdit', { aid, op: 'area', teamId: t.id, area: e.target.value }); toast('영역 이름 저장', 'ok'); } }), badge(t.members.length + '/' + cfg.maxSize + '명', t.members.length > cfg.maxSize ? 'bad' : '')),
         ['roles', 'running'].includes(ov.phase) && t.members.length ? h('div', { class: 'small', style: { margin: '4px 0' } }, t.open ? badge('🚀 프로젝트 열림', 'ok') : badge('⏳ 역할 선택 중 (' + t.members.filter(m => ((t.roles || {})[m] || []).length).length + '/' + t.members.length + '명)', 'warn')) : null,
@@ -180,10 +214,11 @@ async function tTeams(a, aid, redraw) {
         }),
         t.members.length === 0 ? h('button', { class: 'btn sm danger', onclick: async () => { await rpc('teamEdit', { aid, op: 'remove', teamId: t.id }); redraw(); } }, '빈 팀 지우기') : null,
         ['running', 'closed'].includes(ov.phase) ? h('div', { class: 'row small muted' }, '진행률 ' + Math.round(t.progress * 100) + '%', t.submittedAt ? badge('제출 ' + fmtDate(t.submittedAt), 'ok') : badge('작성 중'), t.submittedAt ? h('button', { class: 'btn sm', onclick: async () => { await rpc('teamEdit', { aid, op: 'unlock', teamId: t.id }); toast('제출을 풀었어요', 'ok'); redraw(); } }, '제출 풀기') : null) : null))),
-      un.length ? h('div', { class: 'card', style: { marginTop: '12px' } }, h('b', null, '팀이 없는 학생 (' + un.length + ')'), h('div', null, un.map(s => h('span', { class: 'member' }, s.sid, ' ', h('select', { onchange: async e => { if (e.target.value) { try { await rpc('teamMove', { aid, sid: s.sid, toTeam: e.target.value }); redraw(); } catch (er) { toast(er.message, 'bad'); } } } }, h('option', { value: '' }, '배정…'), myTeams.map(x => h('option', { value: x.id }, x.area))))))) : null,
-      h('details', { style: { marginTop: '12px' } }, h('summary', null, '진로·학과 입력 현황 (' + ov.students.filter(s => s.cls === cls && s.profile).length + '/' + ov.students.filter(s => s.cls === cls).length + ')'), h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['학번', '진로 분야', '희망 학과'].map(x => h('th', null, x)))), h('tbody', null, ov.students.filter(s => s.cls === cls).map(s => h('tr', null, h('td', null, s.sid), h('td', null, s.profile ? s.profile.field : '-'), h('td', null, s.profile ? s.profile.major : '-'))))))));
+      un.length ? h('div', { class: 'card', style: { marginTop: '12px' } }, h('b', null, '팀이 없는 학생 (' + un.length + ')'), h('div', null, un.map(s => h('span', { class: 'member' }, s.sid, ' ', h('select', { onchange: async e => { if (e.target.value) { try { await rpc('teamMove', { aid, sid: s.sid, toTeam: e.target.value }); redraw(); } catch (er) { toast(er.message, 'bad'); } } } }, h('option', { value: '' }, '배정…'), myTeams.map(x => h('option', { value: x.id }, x.area))))))) : null);
   }
   async function autoForm() {
+    const miss = ov.students.filter(s => s.cls === cls && !s.profile).length;
+    if (miss && !(await confirmBox('아직 진로를 입력하지 않은 학생이 ' + miss + '명 있어요.\n이대로 편성하면 그 학생들은 진로 정보 없이 묶여요. 그래도 편성할까요?', '그대로 편성', 'danger'))) return;
     if (ov.teams.some(t => t.cls === cls) && !(await confirmBox('이 반의 기존 팀 구성을 지우고 새로 편성할까요? (수동 이동 내용이 사라져요)', '새로 편성', 'danger'))) return;
     toast('🤖 진로 분야를 분석하는 중…');
     try { const r = await rpc('teamAutoForm', { aid, cls, maxSize: Number(maxSize.value), teamCount: Number(teamCount.value) }); toast(r.teams.length + '개 팀을 만들었어요' + (r.mock ? ' (모의 분석: 분야 키워드 기준)' : ''), 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); }
@@ -250,23 +285,6 @@ async function tTasks(a, aid, redraw) {
     ondragover: e => { if (drag && drag.rt === rt) e.preventDefault(); },
     ondrop: e => { if (!drag || drag.rt !== rt) return; e.preventDefault(); const [x] = rt.tasks.splice(drag.i, 1); rt.tasks.splice(i, 0, x); drag = null; drawEditor(); }
   });
-  async function importSheet() {
-    const f = await new Promise(res => { const i = h('input', { type: 'file', accept: '.xlsx,.xls' }); i.onchange = () => res(i.files[0]); i.click(); });
-    if (!f) return;
-    try {
-      const r = await readTeamSheet(f, cfg);
-      const n = Object.values(r.tasks).reduce((m, x) => m + x.length, 0), qn = Object.values(r.quiz).reduce((m, x) => m + x.length, 0);
-      const what = [r.planFields ? '기획 칸 ' + r.planFields.length + '개' : '', n ? '프로젝트 과제 ' + n + '개' : '', qn ? '이해도 문항 ' + qn + '개' : ''].filter(Boolean).join(', ');
-      if (!(await confirmBox('엑셀의 ' + what + '로 바꿀까요?\n파일에 있는 역할만 바뀌어요. 학생이 이미 작성한 칸은 순서대로 연결돼요.' + (r.warns.length ? '\n\n확인 필요: ' + r.warns.slice(0, 4).join(' / ') : ''), '바꾸기', 'danger'))) return;
-      if (r.planFields) cfg.planFields = r.planFields;
-      for (const id of new Set([...Object.keys(r.tasks), ...Object.keys(r.quiz)])) {
-        const rt = cfg.roleTasks[id] = cfg.roleTasks[id] || { tasks: [], quiz: [] };
-        if (r.tasks[id]) rt.tasks = r.tasks[id];
-        if (r.quiz[id]) rt.quiz = r.quiz[id];
-      }
-      drawEditor(); toast('엑셀 내용을 옮겼어요. 확인한 뒤 [💾 프로젝트 과제 저장]을 눌러 주세요.', 'ok', 9000);
-    } catch (e) { toast(e.message, 'bad', 9000); }
-  }
   const taskRow = (rt, t, i, moveCtl) => h('div', Object.assign({ class: 'q' + (t.leaderOnly ? ' lead-q' : ''), style: { margin: '6px 0' } }, dropOn(rt, i)),
     h('div', { class: 'row' }, h('textarea', { rows: 2, class: 'grow', placeholder: t.leaderOnly ? '조장 점검 칸 제목 예) (조장) 코랩 실행 점검 결과' : '과제 내용', onInput: e => t.prompt = e.target.value }, t.prompt), h('input', { class: 'input', style: { width: '200px' }, placeholder: '힌트', value: t.hint || '', onInput: e => t.hint = e.target.value }), moveCtl(rt.tasks, i, 'tasks'), h('button', { class: 'btn sm danger', onclick: () => { rt.tasks.splice(i, 1); drawEditor(); } }, '✕')),
     h('div', { class: 'row small', style: { marginTop: '4px' } },
@@ -328,7 +346,6 @@ async function tTasks(a, aid, redraw) {
     } catch (e) { toast(e.message, 'bad'); }
   }
   drawEditor();
-  const up = h('input', { type: 'file', accept: '.txt,.md,.csv,.docx,.xlsx', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const x = await extractForAI(f); if (!x.text) throw new Error('PDF 대신 docx·txt·xlsx 파일을 올려 주세요(또는 계획서 내용을 아래에 붙여넣기).'); await gen('upload', x.text); } catch (er) { toast(er.message, 'bad'); } e.target.value = ''; } });
   return h('div', null,
     ovBox,
     h('div', { class: 'card' }, h('h3', null, '역할별 프로젝트 과제 만들기'),
@@ -336,10 +353,7 @@ async function tTasks(a, aid, redraw) {
       h('p', { class: 'muted' }, '두 가지 방법 중 선택하세요. 어느 쪽이든 아래에서 자유롭게 고칠 수 있어요.'),
       h('div', { class: 'grid g2' },
         h('div', { class: 'card' }, h('b', null, '① 평가계획서로 AI가 프로젝트 과제 생성'), h('p', { class: 'muted small' }, a.plan ? '⚙ 기본설정의 "평가 계획 내용"(' + a.plan.length + '자)을 바탕으로 해요.' : '⚠ 먼저 ⚙ 기본설정 탭에서 평가계획서를 올려 주세요.'), h('button', { class: 'btn hot', onclick: () => gen('ai') }, '✨ 계획서로 프로젝트 과제 만들기')),
-        h('div', { class: 'card' }, h('b', null, '② 프로젝트 과제(문제) 파일을 올려 역할별로 나누기'), h('p', { class: 'muted small' }, '교사가 만든 프로젝트 문제·과제 파일(docx·txt·xlsx)을 읽어 올린 내용을 그대로 살려 역할별로 나눠요.'), up))),
-    h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '📄 엑셀로 직접 문제 구성하기 (AI·API 키 없이)'),
-      h('p', { class: 'muted small' }, '양식을 내려받으면 지금 과제가 채워져 있어요. 고치거나 새로 써서 올리면 그대로 과제가 돼요. 사진·PDF, CSV·엑셀 올리기 칸은 O 표시로 정해요.'),
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => downloadTeamTemplate(cfg).catch(e => toast(e.message, 'bad')) }, '📥 문제 엑셀 양식'), h('button', { class: 'btn hot', onclick: importSheet }, '📤 엑셀로 과제 바로 만들기'))),
+        sheetCard('② 엑셀로 직접 문제 구성하기 (AI·API 키 없이)', '양식을 내려받으면 지금 과제가 채워져 있어요. 고치거나 새로 써서 올리면 그대로 과제가 돼요. 사진·PDF, CSV·엑셀 올리기 칸은 O 표시로 정해요.', cfg, 'tasks', drawEditor))),
     h('div', { style: { marginTop: '14px' } }, box),
     h('div', { style: { position: 'sticky', bottom: '12px', marginTop: '12px' } }, h('button', { class: 'btn primary', onclick: async () => { try { await saveTeam(aid, { planFields: cfg.planFields, roleTasks: cfg.roleTasks, genMode: mode }); Object.keys(savedRT).forEach(k => delete savedRT[k]); Object.assign(savedRT, JSON.parse(JSON.stringify(cfg.roleTasks))); toast('프로젝트 과제를 저장했어요.', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 프로젝트 과제 저장')));
 }
@@ -394,13 +408,12 @@ async function tQuizQ(a, aid, redraw) {
     } catch (e) { toast(e.message, 'bad'); }
   }
   drawEditor();
-  const up = h('input', { type: 'file', accept: '.txt,.md,.csv,.docx,.xlsx', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const x = await extractForAI(f); if (!x.text) throw new Error('PDF 대신 docx·txt·xlsx 파일을 올려 주세요.'); await gen('upload', x.text); } catch (er) { toast(er.message, 'bad'); } e.target.value = ''; } });
   return h('div', null, ovBox,
     h('div', { class: 'card' }, h('h3', null, '역할별 이해도 평가 문항 만들기'),
       h('div', { class: 'note' }, '🧪 이해도 평가는 ', h('b', null, '프로젝트 과제와 별도로'), ' 치르는 평가예요. 학생이 맡은 역할의 내용을 충분히 숙지했는지 확인하는 문제를 역할마다 만들어요. 프로젝트 과제는 [🧩 프로젝트 과제] 탭에서 만들어요.'),
       h('div', { class: 'grid g2' },
         h('div', { class: 'card' }, h('b', null, '① 평가계획서·프로젝트 과제로 AI가 생성'), h('p', { class: 'muted small' }, a.plan ? '⚙ 기본설정의 평가 계획 내용(' + a.plan.length + '자)과 저장된 프로젝트 과제를 참고해요.' : '⚠ 먼저 ⚙ 기본설정 탭에서 평가계획서를 올려 주세요.'), h('button', { class: 'btn hot', onclick: () => gen('ai') }, '✨ 이해도 문항 만들기')),
-        h('div', { class: 'card' }, h('b', null, '② 이해도 문항 파일을 올려 역할별로 나누기'), h('p', { class: 'muted small' }, '교사가 만든 이해도 평가 문제 파일(docx·txt·xlsx)을 읽어 역할별로 나눠요.'), up))),
+        sheetCard('② 엑셀로 직접 문제 구성하기 (AI·API 키 없이)', '양식의 "이해도 문항" 시트에 역할별 문제·정답·배점을 쓰면 그대로 이해도 문항이 돼요. 지금 문항이 채워진 양식을 내려받아 고쳐도 돼요.', cfg, 'quiz', drawEditor))),
     h('div', { style: { marginTop: '14px' } }, box),
     h('div', { style: { position: 'sticky', bottom: '12px', marginTop: '12px' } }, h('button', { class: 'btn primary', onclick: async () => { try { const rts = JSON.parse(JSON.stringify(savedRT)); cfg.roles.forEach(ro => { (rts[ro.id] = rts[ro.id] || { tasks: [], quiz: [] }).quiz = JSON.parse(JSON.stringify(get(ro.id).quiz)); }); await saveTeam(aid, { roleTasks: rts }); toast('이해도 문항을 모두 저장했어요. 이해도 평가에 반영됐어요.', 'ok'); redraw(); } catch (e) { toast(e.message, 'bad'); } } }, '💾 이해도 문항 모두 저장')));
 }
