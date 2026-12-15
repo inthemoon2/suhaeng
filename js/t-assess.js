@@ -1,5 +1,5 @@
 import { h, mount, toast, modal, confirmBox, promptBox, badge, loadingEl, tabs, TYPE_INFO } from './ui.js';
-import { rpc, uploadFile } from './api.js';
+import { rpc, uploadFile, fileBlob } from './api.js';
 import { extractForAI, downloadQuestionTemplate, readQuestionSheet } from './files.js';
 
 const rid = () => 's' + Math.random().toString(36).slice(2, 8);
@@ -64,7 +64,25 @@ async function editTab(data) {
   const sPlan = h('textarea', { rows: 6, maxlength: 20000, placeholder: '수행평가 계획안(평가 요소·기준·점수)을 붙여 넣거나 파일로 올리세요. AI가 활동지와 문항을 만들 때 참고해요.' }, a.plan || '');
   const planFiles = a.planFiles || [], probFiles = a.problemFiles || [];
   const fileList = (arr, kind) => arr.length ? h('div', { class: 'small' }, h('div', { class: 'muted' }, '보관 중인 파일 ' + arr.length + '개' + (kind === 'plan' ? ' (읽은 글은 아래 "계획 내용"에 모두 합쳐져 있어요)' : '') + ' — 저장하면 드라이브에 남아요'),
-    arr.map(f => h('div', { class: 'row', style: { margin: '2px 0' } }, h('span', null, '📎 ' + f.name), h('button', { class: 'btn sm danger', title: '이 파일 빼기', onclick: () => removeFile(kind, f) }, '빼기')))) : h('div', { class: 'small muted' }, '아직 없어요');
+    arr.map(f => h('div', { class: 'row', style: { margin: '2px 0' } }, h('span', null, '📎 ' + f.name), kind === 'prob' && !isTeam && isSheet(f.name) ? h('button', { class: 'btn sm hot', title: 'AI(API 키) 없이 엑셀 내용 그대로 활동지를 만들어요', onclick: () => sheetFromStored(f) }, '📋 활동지로 만들기') : null, h('button', { class: 'btn sm danger', title: '이 파일 빼기', onclick: () => removeFile(kind, f) }, '빼기')))) : h('div', { class: 'small muted' }, '아직 없어요');
+  const isSheet = n => /\.(xlsx|xls|csv)$/i.test(n || '');
+  // 보관 중인 문제 엑셀 → 활동지 (AI 없이)
+  async function sheetFromStored(f) {
+    try { const { blob } = await fileBlob(f.id); await applySheet(await readQuestionSheet(new File([blob], f.name))); }
+    catch (e) { toast(e.message, 'bad', 9000); }
+  }
+  async function applySheet({ stages, warns }) {
+    const n = stages.reduce((m, st) => m + st.questions.length, 0);
+    if (a.stages.length && !(await confirmBox('지금 있는 활동지를 엑셀의 ' + n + '문항으로 바꿀까요?\n이미 작성한 학생 답안은 새 문항과 연결되지 않아요.', '바꾸기', 'danger'))) return;
+    const oldPw = a.stages.filter(st => st.mode === 'ai').map(st => secrets[st.id]);   // AI 구간 비밀번호는 순서대로 이어받음
+    a.stages = stages.map(st => Object.assign({}, st, { id: rid(), questions: st.questions.map(q => Object.assign({}, q, { id: qid() })) }));
+    const aiStages = a.stages.filter(st => st.mode === 'ai');
+    aiStages.forEach((st, i) => { if (oldPw[i]) secrets[st.id] = Object.assign({}, oldPw[i]); });
+    const noPw = aiStages.some(st => !(secrets[st.id] && secrets[st.id].start && secrets[st.id].end));
+    drawStages();
+    toast('엑셀에서 ' + stages.length + '단계 ' + n + '문항을 만들었어요. 아래에서 확인한 뒤 [저장]을 눌러 주세요.' + (noPw ? ' AI 구간의 시작·종료 비밀번호도 입력해 주세요.' : '') + (warns.length ? ' (확인 필요 ' + warns.length + '건: ' + warns.slice(0, 2).join(' / ') + ')' : ''), warns.length || noPw ? 'bad' : 'ok', 9000);
+    stagesBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   async function removeFile(kind, f) {
     const arr = kind === 'plan' ? planFiles : probFiles;
     if (!(await confirmBox("'" + f.name + "' 파일을 뺄까요?" + (kind === 'plan' ? '\n이 파일에서 읽어 온 글도 계획 내용 칸에서 지워요.' : ''), '빼기', 'danger'))) return;
@@ -104,6 +122,12 @@ async function editTab(data) {
     const ok = await persistFiles();
     toast((ok ? '💾 저장했어요: ' : '') + label + ' 파일 ' + f.name + (isHwp ? ' (한글 파일은 AI가 읽지 못해요. PDF로 올려 주세요)' : ok ? ' · 다시 올리지 않아도 돼요' : ''), isHwp ? 'bad' : 'ok', isHwp ? 8000 : 3500);
     if (kind === 'plan') suggestDeduct(true);
+    else if (!isTeam && isSheet(f.name)) {
+      // 문제 양식으로 읽히면 바로 활동지로 만들지 물어봄(AI 없이)
+      let parsed = null;
+      try { parsed = await readQuestionSheet(f); } catch (e) { toast('문제 양식 형식이 아니라 바로 활동지로 만들지는 못했어요. [📥 문제 엑셀 양식]에 옮겨 적어 주세요.', 'info', 9000); }
+      if (parsed) await applySheet(parsed);
+    }
   }
   const planFilesEl = h('div'), probFilesEl = h('div'), readOnlyNames = [];
   const redrawFiles = () => { mount(planFilesEl, fileList(planFiles, 'plan')); mount(probFilesEl, fileList(probFiles, 'prob'), readOnlyNames.length ? h('div', { class: 'small bad' }, '읽기만 함: ' + readOnlyNames.join(', ')) : null); };
@@ -366,13 +390,7 @@ async function editTab(data) {
   async function importExcel() {
     const f = await new Promise(res => { const i = h('input', { type: 'file', accept: '.xlsx,.xls,.csv' }); i.onchange = () => res(i.files[0]); i.click(); });
     if (!f) return;
-    try {
-      const { stages, warns } = await readQuestionSheet(f);
-      const n = stages.reduce((m, st) => m + st.questions.length, 0);
-      if (a.stages.length && !(await confirmBox('지금 있는 활동지를 엑셀의 ' + n + '문항으로 바꿀까요?', '바꾸기', 'danger'))) return;
-      a.stages = stages.map(st => Object.assign({}, st, { id: rid(), questions: st.questions.map(q => Object.assign({}, q, { id: qid() })) }));
-      drawStages(); toast('엑셀에서 ' + stages.length + '단계 ' + n + '문항을 가져왔어요. 아래에서 확인·수정하세요.' + (warns.length ? ' (확인 필요 ' + warns.length + '건: ' + warns.slice(0, 2).join(' / ') + ')' : ''), warns.length ? 'bad' : 'ok', 9000);
-    } catch (e) { toast(e.message, 'bad', 9000); }
+    try { await applySheet(await readQuestionSheet(f)); } catch (e) { toast(e.message, 'bad', 9000); }
   }
   async function save() {
     const total = a.stages.reduce((n, s) => n + s.questions.reduce((m, q) => m + (Number(q.points) || 0), 0), 0);
@@ -402,7 +420,7 @@ async function editTab(data) {
     h('div', { class: 'card', style: { marginTop: '14px' } }, h('h3', null, '📎 평가 계획안 · 문제 파일'),
       h('div', { class: 'grid g2' },
         h('div', null, h('b', null, '평가 계획안'), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => pickFile('plan', '계획안') }, '계획안 올리기 (docx·pdf·xlsx·txt)'), isTeam ? null : h('button', { class: 'btn sm', onclick: () => suggestDeduct(false) }, '🔍 차감 단위 찾기')), planFilesEl),
-        h('div', null, h('b', null, '문제 파일'), h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => pickFile('problem', '문제') }, '문제 파일 올리기'), isTeam ? null : h('button', { class: 'btn sm', onclick: () => downloadQuestionTemplate().catch(e => toast(e.message, 'bad')) }, '📥 문제 엑셀 양식'), isTeam ? null : h('button', { class: 'btn sm hot', onclick: importExcel }, '📤 엑셀로 문항 바로 만들기')), probFilesEl)),
+        h('div', null, h('b', null, '문제 파일'), h('div', { class: 'row' }, a.type === 'report_ai' ? h('button', { class: 'btn sm hot', onclick: importExcel }, '📤 엑셀로 문항 바로 만들기') : h('button', { class: 'btn sm', onclick: () => pickFile('problem', '문제') }, '문제 파일 올리기'), isTeam ? null : h('button', { class: 'btn sm', onclick: () => downloadQuestionTemplate().catch(e => toast(e.message, 'bad')) }, '📥 문제 엑셀 양식'), isTeam || a.type === 'report_ai' ? null : h('button', { class: 'btn sm hot', onclick: importExcel }, '📤 엑셀로 문항 바로 만들기')), probFilesEl)),
       F('평가 계획 내용', sPlan, '파일을 올리면 내용이 여기에 들어가요. 직접 고쳐도 돼요.'),
       !isTeam ? h('div', null, F('AI에게 부탁할 점 (선택)', aiHint), h('button', { class: 'btn hot', id: 'gen-btn', style: { marginTop: '10px' }, onclick: generate }, '✨ AI로 활동지 만들기'), h('p', { class: 'muted small' }, '파일 내용은 학교명·연락처를 지운 뒤 Claude에 전달돼요. 만들어진 활동지는 아래에서 자유롭게 고칠 수 있어요.')) : null),
     isTeam ? null : h('div', { style: { marginTop: '14px' } }, h('h2', null, '📋 활동지 (단계·문항)'), stagesBox),
