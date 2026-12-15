@@ -1,5 +1,5 @@
 import { h, mount, toast, modal, confirmBox, badge, loadingEl, TYPE_INFO, download, csv, clsLabel, promptBox, classBar, curCls, inCls } from './ui.js';
-import { rpc } from './api.js';
+import { rpc, getAiKey, setAiKey } from './api.js';
 import { readRoster, downloadRosterTemplate } from './files.js';
 import { openLive } from './t-monitor.js';
 
@@ -10,6 +10,7 @@ export async function homeView(root) {
   mount(root,
     h('div', { class: 'row sp' }, h('div', null, h('h1', null, h('span', { class: 'grad' }, '내 수행평가'), ' 한눈에'), h('p', { class: 'muted' }, '한 학기 수행평가를 한 곳에서 만들고, 지켜보고, 채점하고, 세특까지 정리해요.')),
       h('div', { class: 'row' }, badge('👥 학생 ' + students + '명'), me.demo ? badge('🧪 체험 모드', 'warn') : null, badge(me.ai ? '🤖 Claude 연결됨' : '🤖 모의 AI(키 없음)', me.ai ? 'ok' : 'warn'), badge('💾 ' + (me.storage === 'appsscript' ? 'Apps Script 저장' : '임시 메모리 저장'), me.storage === 'appsscript' ? 'ok' : 'warn'))),
+    aiKeyCard(root),
     students === 0 ? h('div', { class: 'note warn' }, '먼저 ', h('a', { href: '#/roster' }, '학생 명단'), '(엑셀)을 올려 주세요. 학번만 올리면 돼요.') : null,
     h('div', { class: 'card', style: { margin: '16px 0' } }, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', { class: 'lbl', style: { margin: 0 } }, '학기 이름'), term), h('button', { class: 'btn', onclick: async () => { try { await rpc('cfgSave', { term: term.value }); toast('저장했어요', 'ok'); } catch (e) { toast(e.message, 'bad'); } } }, '저장'))),
     h('div', { class: 'grid g2' },
@@ -25,6 +26,21 @@ export async function homeView(root) {
     assessments.some(a => a.archived) ? h('details', { class: 'card', style: { marginTop: '16px' } }, h('summary', null, h('b', null, '🗑 삭제한 수행평가 (' + assessments.filter(a => a.archived).length + ')'), h('span', { class: 'muted small' }, ' · 눌러서 펼치면 복원할 수 있어요')),
       assessments.filter(a => a.archived).map(a => h('div', { class: 'row sp', style: { margin: '8px 0' } }, h('span', null, TYPE_INFO[a.type].icon + ' ' + a.title, ' ', h('span', { class: 'muted small' }, '제출 ' + a.submitted + ' / 시작 ' + a.started)),
         h('button', { class: 'btn sm', onclick: async () => { try { await rpc('assessRestore', { aid: a.id }); toast('복원했어요', 'ok'); homeView(root); } catch (e) { toast(e.message, 'bad'); } } }, '↩ 복원')))) : null);
+}
+// 🔑 내 Claude API 키: 이 탭에만 보관하고 서버에는 저장하지 않아요
+function aiKeyCard(root) {
+  const mine = getAiKey();
+  const input = h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false', maxlength: 300, placeholder: 'sk-ant-… (Claude API 키)', 'aria-label': '내 Claude API 키' });
+  const save = async () => {
+    const key = input.value.trim(); if (!key) return toast('API 키를 입력해 주세요.', 'bad');
+    try { await rpc('aiKeyCheck', { key }); setAiKey(key); input.value = ''; toast('내 API 키를 연결했어요.', 'ok'); homeView(root); } catch (e) { toast(e.message, 'bad'); }
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
+  return h('details', { class: 'card', style: { margin: '16px 0' } },
+    h('summary', null, h('b', null, '🔑 내 Claude API 키'), ' ', mine ? badge('내 키 사용 중 (끝 ' + mine.slice(-4) + ')', 'ok') : badge('입력 안 함')),
+    h('p', { class: 'muted small' }, '내 키를 넣으면 AI 활동지·채점·세특 만들기에 내 키를 써요. 키는 이 브라우저 탭에만 있고 서버에 저장하지 않아요. 로그아웃하거나 창을 닫으면 지워져서 다시 넣어야 해요. 사용 요금은 키 주인에게 청구돼요.'),
+    mine ? h('button', { class: 'btn danger', onclick: () => { setAiKey(''); toast('내 키를 지웠어요.', 'ok'); homeView(root); } }, '내 키 지우기')
+      : h('div', { class: 'row' }, h('div', { class: 'grow' }, input), h('button', { class: 'btn primary', onclick: save }, '확인하고 사용')));
 }
 // 삭제 = 목록에서 치우기. 답안·채점 기록은 남아서 복원할 수 있고, 학생 화면·성적·세특·미참여 집계에서는 빠져요.
 async function deleteAssess(a, root) {

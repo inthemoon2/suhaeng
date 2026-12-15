@@ -1,5 +1,6 @@
 // 자동 테스트: node tests/run.js  (DEMO_MODE 자동 설정, 외부 서비스 불필요)
 process.env.DEMO_MODE = '1';
+process.env.FORCE_PIN_CHANGE = '1';   // 비밀번호 변경 강제가 켜진 상태를 기본으로 검사
 const assert = require('assert');
 const C = require('../lib/crypto');
 const D = require('../lib/domain');
@@ -406,6 +407,41 @@ test('명단이 모니터·채점 목록에 자동 반영되고 반(학번 앞 2
   const ml = (await call('monitorGet', { aid: list.id }, t.cookie)).body;
   assert.ok(ml.rows.filter(r => r.cls === '21').length === 2, '실시간 모니터에도 반영');
   assert.ok(new Set(gl.rows.map(r => r.cls)).size >= 2, '반이 2개 이상');
+});
+
+test('배점 0(기록) 문항: 저장해도 0점을 유지하고 평가 기준 표에는 나오지 않음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const aid = (await call('assessCreate', { type: 'solve', title: '기록 문항 시험용' }, t.cookie)).body.assess.id;
+  await call('assessSave', { assess: { id: aid, status: 'open', stages: [{ id: 'z1', title: '1단계', mode: 'noai', questions: [{ id: 'q0', type: 'long', prompt: '기록', points: 0 }, { id: 'q1', type: 'long', prompt: '채점', points: 20, levels: [20, 15, 10], photo: true }] }] } }, t.cookie);
+  const qs = (await call('assessGet', { aid }, t.cookie)).body.assess.stages[0].questions;
+  assert.deepStrictEqual(qs.map(q => q.points), [0, 20]); assert.deepStrictEqual(qs[1].levels, [20, 15, 10]);
+  const cols = (await call('finalOverview', {}, t.cookie)).body.board.detail[aid].columns;
+  assert.deepStrictEqual(cols.map(c => c.key), ['q1']);
+  await call('assessDelete', { aid }, t.cookie);
+});
+
+test('교사 개인 API 키: 교사 요청에서만 적용되고 형식이 틀리면 거부', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  const st = await call('demoLogin', { role: 's', sid: '1101' });
+  const key = 'sk-ant-' + 'x'.repeat(40);
+  const send = async (action, payload, cookie, k) => JSON.parse((await handle({ method: 'POST', ip: 'k', headers: Object.assign({ 'x-sh': '1', 'content-type': 'application/json', cookie, host: 'h' }, k ? { 'x-ai-key': k } : {}), body: JSON.stringify({ action, payload }) })).body);
+  const tc = String(t.cookie).split(';')[0], sc = String(st.cookie).split(';')[0];
+  assert.strictEqual((await send('me', {}, tc)).ai, false);
+  assert.strictEqual((await send('me', {}, tc, key)).ai, true);
+  assert.strictEqual((await send('me', {}, tc)).ai, false, '키가 다음 요청에 남지 않음');
+  assert.strictEqual((await send('aiKeyCheck', { key: 'abc' }, tc)).code, 'BAD');
+  assert.ok((await send('aiKeyCheck', { key }, sc)).error, '학생은 사용할 수 없음');
+});
+
+test('테스트 기간: FORCE_PIN_CHANGE가 꺼져 있으면 첫 로그인 비밀번호 변경을 요구하지 않음', async () => {
+  const t = await call('demoLogin', { role: 't' });
+  assert.strictEqual((await call('rosterUpload', { rows: [{ sid: '3902' }] }, t.cookie)).status, 200);
+  delete process.env.FORCE_PIN_CHANGE;
+  try {
+    const r = await call('login', { role: 's', sid: '3902', pin: 'test' });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body)); assert.strictEqual(r.body.mustChange, false);
+    assert.strictEqual((await call('me', {}, r.cookie)).body.mustChange, false);
+  } finally { process.env.FORCE_PIN_CHANGE = '1'; }
 });
 
 test('초기 비밀번호: 체험 모드에서는 모두 test, 첫 로그인 때 변경 요구', async () => {

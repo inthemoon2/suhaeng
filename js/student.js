@@ -5,6 +5,8 @@ import { domToPdf } from './files.js';
 import { getUser } from './main.js';
 
 // ───────────────── 학생 홈: 한 학기 수행평가 한눈에 ─────────────────
+const AI_PW_HINT = '🧪 테스트 안내: 비밀번호는 test 예요.';
+
 export async function homeView(root) {
   let alive = true;
   const first = await rpcSWR('myDashboard', {}, r => { if (alive) paint(r.items); });   // 이전 결과를 바로 보여 주고 뒤에서 새로 고침
@@ -265,7 +267,7 @@ export async function attemptView(root, aid) {
       (st.questions || []).map((q, i) => h('div', { class: 'q lp-q' + (answered(q) ? ' done' : ''), 'data-qid': q.id, style: { '--i': i } },
         h('div', { class: 'lp-q-no', 'aria-hidden': 'true' }, i + 1),
         h('div', { class: 'lp-q-body' },
-          h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), h('span', { class: 'lp-pts' }, q.points + '점')),
+          h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), q.points ? h('span', { class: 'lp-pts' }, q.points + '점') : null),
           qInput(q)))),
       isAI ? evidencePanel(st) : null);
   }
@@ -306,8 +308,8 @@ export async function attemptView(root, aid) {
     const body = { aid, to };
     try {
       if (to > view.nav.cur) {
-        if (from.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 종료', hint: '마치면 이전 문제는 다시 수정할 수 없어요.' }); if (pw == null) { busy = false; return; } body.pwEnd = pw; }
-        if (dest.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 시작' }); if (pw == null) { busy = false; return; } body.pwStart = pw; }
+        if (from.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 종료', hint: AI_PW_HINT + ' 마치면 이전 문제는 다시 수정할 수 없어요.' }); if (pw == null) { busy = false; return; } body.pwEnd = pw; }
+        if (dest.mode === 'ai') { const pw = await promptBox('생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: '🔑 AI 구간 시작', hint: AI_PW_HINT }); if (pw == null) { busy = false; return; } body.pwStart = pw; }
       }
       // 다음 단계는 미리 볼 수 없게 숨겨 두어서 AI 구간인지 화면이 모를 수 있어요 → 서버가 비밀번호가 필요하다고 하면 그때 입력칸을 띄워요
       let r;
@@ -316,7 +318,7 @@ export async function attemptView(root, aid) {
         catch (e) {
           const key = e.need === 'start' ? 'pwStart' : e.need === 'end' ? 'pwEnd' : null;
           if (!key || body[key] != null) throw e;   // 이미 입력했는데 틀렸으면 그대로 알려요
-          const pw = await promptBox(e.need === 'start' ? '생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)' : '생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: e.need === 'start' ? '🔑 AI 구간 시작' : '🔑 AI 구간 종료', hint: e.need === 'start' ? '' : '마치면 이전 문제는 다시 수정할 수 없어요.' });
+          const pw = await promptBox(e.need === 'start' ? '생성형 AI 구간을 시작하는 비밀번호 (선생님이 알려 줘요)' : '생성형 AI 구간을 마치는 비밀번호 (선생님이 알려 줘요)', { type: 'password', title: e.need === 'start' ? '🔑 AI 구간 시작' : '🔑 AI 구간 종료', hint: e.need === 'start' ? AI_PW_HINT : AI_PW_HINT + ' 마치면 이전 문제는 다시 수정할 수 없어요.' });
           if (pw == null) { busy = false; draw(); return; }
           body[key] = pw;
         }
@@ -330,7 +332,7 @@ export async function attemptView(root, aid) {
     busy = true; draw(); await flushSave();
     try {
       let pwEnd;
-      if (view.stages[view.nav.cur].mode === 'ai') { pwEnd = await promptBox('생성형 AI 구간을 마치는 비밀번호', { type: 'password', title: '🔑 AI 구간 종료' }); if (pwEnd == null) { busy = false; draw(); return; } }
+      if (view.stages[view.nav.cur].mode === 'ai') { pwEnd = await promptBox('생성형 AI 구간을 마치는 비밀번호', { type: 'password', title: '🔑 AI 구간 종료', hint: AI_PW_HINT }); if (pwEnd == null) { busy = false; draw(); return; } }
       toast('답안을 PDF로 만드는 중…');
       const pdf = await buildPdf();
       const r = await rpc('attemptSubmit', { aid, pdfB64: pdf.b64, pwEnd });
@@ -348,7 +350,7 @@ export async function attemptView(root, aid) {
       for (const [i, q] of s.questions.entries()) {
         let ans = d.answers[q.id] || '(무응답)';
         if (q.type === 'mcq') ans = q.choices && q.choices[Number(ans)] != null ? (Number(ans) + 1) + '번. ' + q.choices[Number(ans)] : '(무응답)';
-        node.append(h('div', { class: 'qa' }, h('b', null, 'Q' + (i + 1) + '. ' + q.prompt + ' (' + q.points + '점)'), h('pre', null, ans)));
+        node.append(h('div', { class: 'qa' }, h('b', null, 'Q' + (i + 1) + '. ' + q.prompt + (q.points ? ' (' + q.points + '점)' : '')), h('pre', null, ans)));
         for (const id of (d.photos || {})[q.id] || []) { try { node.append(h('img', { src: await fileDataUrl(id), alt: '문항 ' + (i + 1) + ' 사진' })); } catch (er) { } }   // 사진은 이 문항 바로 아래에 그림 그대로
       }
       const e = d.evidence[s.id];

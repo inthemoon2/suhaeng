@@ -2,12 +2,16 @@ import { toast } from './ui.js';
 
 export class ApiError extends Error { constructor(m, code, need) { super(m); this.code = code; this.need = need; } }
 
+// 교사 개인 Claude API 키: 이 브라우저 탭에만 두고(sessionStorage) 로그인·로그아웃 때 지운다
+const AI_KEY = 'sh_ai_key';
+export const getAiKey = () => { try { return sessionStorage.getItem(AI_KEY) || ''; } catch (e) { return ''; } };
+export const setAiKey = k => { try { if (k) sessionStorage.setItem(AI_KEY, k); else sessionStorage.removeItem(AI_KEY); } catch (e) { } };
 export async function rpc(action, payload) {
   let res;
   try {
     res = await fetch('/api/rpc', {
       method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-SH': '1' },
+      headers: Object.assign({ 'Content-Type': 'application/json', 'X-SH': '1' }, getAiKey() ? { 'X-AI-Key': getAiKey() } : {}),
       body: JSON.stringify({ action, payload: payload || {} })
     });
   } catch (e) { throw new ApiError('인터넷 연결을 확인해 주세요.', 'NET'); }
@@ -22,7 +26,7 @@ export async function rpc(action, payload) {
 // 이전에 받은 결과가 있으면 바로 돌려주고(화면이 곧바로 나타남), 새 결과는 뒤에서 받아 onFresh로 알려 준다.
 // 저장소가 느려도 화면 전환이 빨라진다. 사용자가 바뀌면(로그인·로그아웃) 반드시 비운다.
 const swrMem = new Map();
-export function clearSWR() { swrMem.clear(); }
+export function clearSWR() { swrMem.clear(); setAiKey(''); }
 export async function rpcSWR(action, payload, onFresh) {
   const key = action + ':' + JSON.stringify(payload || {});
   const hit = swrMem.get(key);

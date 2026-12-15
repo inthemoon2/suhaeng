@@ -66,7 +66,7 @@ export async function downloadQuestionTemplate() {
     ['1단계 · 개념 확인', 'AI금지', '단답형', '결측치를 처리하는 방법 두 가지를 쓰세요.', '', '삭제, 평균 대체', 20, '', '20,15,10,5,0', '두 가지 이상 정확히 쓰면 만점'],
     ['2단계 · 서술형', 'AI금지', '서술형', '데이터 수집 과정에서 지켜야 할 윤리적 원칙을 사례와 함께 설명하세요.', '', '동의, 최소수집, 목적 제한, 보안', 70, '원칙 이해:30, 사례 적절성:20, 논리·표현:20', '', '원칙 2개 이상, 사례, 이유'],
   ];
-  const guide = [['작성 방법'], ['· 1행(머리글)은 지우지 마세요. 예시 행은 지우고 내 문제를 쓰세요.'], ['· 같은 "단계" 이름이 이어지면 한 단계로 묶여요.'], ['· 구간: AI금지(기본, 이탈 감지 켜짐) 또는 AI허용(생성형 AI 사용 구간).'], ['· 객관식은 보기를 / 로 구분하고 정답에는 보기 글자 그대로(또는 번호)를 쓰세요.'], ['· 평가영역은 "영역:점수"를 쉼표로 이어 써요. 영역 점수의 합이 그 문항의 배점이 되고, 영역별로 채점·수정돼요.'], ['· 허용점수는 평가계획에서 줄 수 있는 점수만 쉼표로 쓰세요(비우면 0.5점 단위). 평가영역을 쓰면 비워 두세요.'], ['· 모든 수행평가는 100점 만점이에요. 배점 합이 100이 아니면 100점으로 환산돼요.']];
+  const guide = [['작성 방법'], ['· 1행(머리글)은 지우지 마세요. 예시 행은 지우고 내 문제를 쓰세요.'], ['· 같은 "단계" 이름이 이어지면 한 단계로 묶여요.'], ['· 구간: AI금지(기본, 이탈 감지 켜짐) 또는 AI허용(생성형 AI 사용 구간).'], ['· 객관식은 보기를 / 로 구분하고 정답에는 보기 글자 그대로(또는 번호)를 쓰세요.'], ['· 평가영역은 "영역:점수"를 쉼표로 이어 써요. 영역 점수의 합이 그 문항의 배점이 되고, 영역별로 채점·수정돼요.'], ['· 허용점수는 평가계획에서 줄 수 있는 점수만 쉼표로 쓰세요(비우면 0.5점 단위). 평가영역을 쓰면 비워 두세요.'], ['· 모든 수행평가는 100점 만점이에요. 배점 합이 100이 아니면 100점으로 환산돼요.'], ['· 배점에 0을 쓰면 점수 없는 기록 문항이에요. 문제 끝에 [사진]을 쓰면 사진 올리기 칸이 생겨요.']];
   const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [18, 16, 18, 48, 36, 24, 8, 36, 16, 32].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '문제'); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), '작성 방법');
   XLSX.writeFile(wb, '문제_양식.xlsx');
@@ -89,7 +89,9 @@ export async function readQuestionSheet(file) {
     const zone = /허용|AI\s*O|^ai$/i.test(get(r, 'zone')) && !/금지/.test(get(r, 'zone')) ? 'ai' : 'noai';
     if (!cur || cur.title !== title || cur.mode !== zone) { cur = { title, mode: zone, intro: '', questions: [] }; stages.push(cur); }
     const t = get(r, 'type'); const type = /객관|mcq/i.test(t) ? 'mcq' : /서술|long/i.test(t) ? 'long' : 'short';
-    const q = { type, prompt, answerKey: get(r, 'ans'), rubric: get(r, 'rub') };
+    const photo = /\[사진\]/.test(prompt);   // 문제 끝의 [사진] 표시 = 문항 아래 사진 올리기 칸
+    const q = { type, prompt: prompt.replace(/\s*\[사진\]\s*/g, ' ').trim(), answerKey: get(r, 'ans'), rubric: get(r, 'rub') };
+    if (photo) q.photo = true;
     if (type === 'mcq') {
       q.choices = get(r, 'ch').split(/[\/\n|]/).map(x => x.trim()).filter(Boolean);
       const n = Number(q.answerKey); if (Number.isInteger(n) && n >= 1 && n <= q.choices.length) q.answerKey = q.choices[n - 1];
@@ -99,7 +101,7 @@ export async function readQuestionSheet(file) {
     const crit = type === 'mcq' ? [] : get(r, 'area').split(/[,，\n]/).map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^(.+?)\s*[:：]\s*(\d+(?:\.\d+)?)$/); return m ? { name: m[1].trim(), points: Number(m[2]) } : null; }).filter(Boolean);
     if (crit.length) { q.criteria = crit; q.points = crit.reduce((n, c) => n + c.points, 0); }
     else {
-      q.points = Number(get(r, 'pts')); if (!isFinite(q.points) || q.points <= 0) { q.points = 10; warns.push((i + 1) + '번째 문제: 배점이 없어 10점으로 넣었어요'); }
+      q.points = Number(get(r, 'pts')); if (get(r, 'pts') !== '0' && (!isFinite(q.points) || q.points <= 0)) { q.points = 10; warns.push((i + 1) + '번째 문제: 배점이 없어 10점으로 넣었어요'); }
       const lv = get(r, 'lv').split(/[,，\s]+/).map(Number).filter(x => isFinite(x) && x >= 0 && x <= q.points);
       if (lv.length) q.levels = [...new Set(lv)].sort((a, b) => b - a);
     }

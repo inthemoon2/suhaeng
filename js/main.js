@@ -36,7 +36,7 @@ async function loginView() {
     mount(form,
       h('div', { class: 'role-switch' }, h('button', { type: 'button', class: role === 's' ? 'on' : '', onclick: () => { role = 's'; draw(); } }, '🎒 학생'), h('button', { type: 'button', class: role === 't' ? 'on' : '', onclick: () => { role = 't'; draw(); } }, '🧑‍🏫 교사')),
       role === 's' ? [h('label', { class: 'lbl' }, '학번'), sid] : null,
-      h('label', { class: 'lbl' }, role === 't' ? '교사 비밀번호' : '비밀번호'), pin, msg,
+      h('label', { class: 'lbl' }, role === 't' ? '교사 비밀번호' : '비밀번호'), pin, role === 't' ? h('p', { class: 'small muted' }, '🧪 테스트 안내: 아래 비밀번호를 입력해 주세요 → ', h('b', null, 'test1234!@#$')) : h('p', { class: 'small muted' }, '🧪 테스트 안내: 학번은 ', h('b', null, '1101 ~ 1122'), ' 중 하나, 비밀번호는 모두 ', h('b', null, 'test'), ' 를 입력해 주세요.'), msg,
       h('button', { class: 'btn primary', style: { width: '100%', marginTop: '14px' }, type: 'submit' }, '입장하기 ✨'),
       h('p', { class: 'muted small' }, '🔒 학번과 점수는 암호화되어 저장되고, 학교 이름은 어디에도 기록되지 않아요.'),
       info.demo ? h('div', { class: 'note' }, h('b', null, '🧪 체험 모드'), ' — 가상 학생 23명으로 둘러볼 수 있어요.',
