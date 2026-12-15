@@ -66,11 +66,25 @@ export async function attemptView(root, aid) {
   if (info.status !== 'open' && !info.started) { mount(root, h('div', { class: 'card center' }, h('h2', null, '마감된 수행평가예요'), h('a', { class: 'btn', href: '#/' }, '돌아가기'))); return cleanup; }
 
   const resuming = info.started;
-  mount(root, h('div', { class: 'card' },
-    h('h1', null, info.title), info.intro ? h('p', null, info.intro) : null,
-    h('div', { class: 'row' }, badge(info.qCount + '문항'), badge(info.points + '점'), info.durationMin ? badge('⏱ ' + info.durationMin + '분' + (info.roleCount ? ' (역할 ' + info.roleCount + '개 × ' + info.perRoleMin + '분)' : '')) : null, info.leaveDetect ? badge('🔒 이탈 감지', 'warn') : null, info.hasAI ? badge('🤖 AI 활용 구간 있음', 'ai') : null),
-    h('p', { class: 'muted' }, resuming ? '이어서 작성할 수 있어요. 아래 버튼을 눌러 계속하세요.' : '준비가 되면 시작 버튼을 눌러 주세요.'),
-    h('button', { class: 'btn primary', onclick: begin }, resuming ? '이어서 하기 ▶' : '시작하기 🚀')));
+  const steps = [['🧭', '단계별 미션', '한 단계씩 풀어요. 다음 단계는 앞 단계를 마쳐야 열려요.'], ['💾', '자동 저장', '쓰는 내용은 몇 초마다 저장돼요. 창을 닫아도 이어서 할 수 있어요.']];
+  if (info.hasAI) steps.push(['🤖', 'AI 활용 구간', '선생님이 열어 준 구간에서만 생성형 AI를 쓸 수 있어요. 시작·종료 비밀번호가 필요해요.']);
+  if (info.leaveDetect) steps.push(['🔒', '이탈 감지', '다른 창·탭으로 나가거나 복사·붙여넣기를 하면 기록돼요.']);
+  steps.push(['🏁', '최종 제출', '마지막 미션에서 제출하면 답안이 PDF로 저장돼요.']);
+  mount(root, h('div', { class: 'lp' },
+    h('section', { class: 'lp-hero' },
+      h('div', { class: 'lp-shapes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
+      h('div', { class: 'lp-hero-in' },
+        h('div', { class: 'lp-eyebrow' }, resuming ? 'MISSION CONTINUE' : 'MISSION BRIEFING'),
+        h('h1', null, info.title), info.intro ? h('p', { class: 'lp-lead' }, info.intro) : null,
+        h('div', { class: 'lp-stats' },
+          h('div', null, h('b', null, info.qCount), h('span', null, '문항')),
+          h('div', null, h('b', null, info.points), h('span', null, '점 만점')),
+          info.durationMin ? h('div', null, h('b', null, info.durationMin), h('span', null, '분' + (info.roleCount ? ' (역할 ' + info.roleCount + '개)' : ''))) : null),
+        h('div', { class: 'lp-tags' }, info.leaveDetect ? h('span', null, '🔒 이탈 감지') : null, info.hasAI ? h('span', null, '🤖 AI 활용 구간 있음') : null),
+        h('button', { class: 'btn lp-cta', onclick: begin }, resuming ? '이어서 하기 ▶' : '미션 시작하기 🚀'),
+        h('p', { class: 'lp-sub' }, resuming ? '쓰던 내용 그대로 이어서 할 수 있어요.' : '준비가 되면 시작 버튼을 눌러 주세요.'))),
+    h('section', { class: 'lp-how' }, h('h2', null, '이렇게 진행돼요'),
+      h('div', { class: 'lp-steps' }, steps.map(([ic, t, d], i) => h('div', { class: 'lp-step', style: { '--i': i } }, h('div', { class: 'lp-step-ic' }, ic), h('b', null, (i + 1) + '. ' + t), h('p', null, d)))))));
 
   async function begin() {
     if (!(await preflightCheck({ title: info.title, leaveDetect: info.leaveDetect, hasAI: info.hasAI, limitMin: info.durationMin }))) return;
@@ -168,7 +182,7 @@ export async function attemptView(root, aid) {
   // ── 화면 ──
   function qInput(q) {
     const cur = view.answers[q.id] != null ? view.answers[q.id] : '';
-    const onIn = v => { view.answers[q.id] = v; dirty[q.id] = v; setSave('입력 중…'); saveSoon(); };
+    const onIn = v => { view.answers[q.id] = v; dirty[q.id] = v; setSave('입력 중…'); saveSoon(); markDone(q); };
     const withPhoto = node => q.photo ? h('div', null, node, photoBox(q)) : node;
     if (q.type === 'mcq') return withPhoto(h('div', null, (q.choices || []).map((c, i) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: q.id, checked: String(cur) === String(i), onchange: () => onIn(String(i)) }), c))));
     const el = q.type === 'short' ? h('input', { class: 'input', value: cur, maxlength: 300, autocomplete: 'off', spellcheck: 'false' }) : h('textarea', { rows: 7, maxlength: 8000, spellcheck: 'false', autocomplete: 'off' }, cur);
@@ -181,7 +195,7 @@ export async function attemptView(root, aid) {
     view.photos = view.photos || {};
     const ids = () => view.photos[q.id] = view.photos[q.id] || [];
     const list = h('div', { class: 'thumbs' }), count = h('span', { class: 'muted small' });
-    const push = () => { photoDirty[q.id] = ids().slice(); setSave('입력 중…'); saveSoon(); };
+    const push = () => { photoDirty[q.id] = ids().slice(); setSave('입력 중…'); saveSoon(); markDone(q); };
     async function draw() {
       count.textContent = ids().length ? ids().length + '장 올림 (최대 3장)' : '아직 올린 사진이 없어요';
       mount(list, await Promise.all(ids().map(async id => h('div', null, h('img', { alt: '문항 ' + q.id + ' 사진', src: await fileDataUrl(id).catch(() => '') }), h('br'), h('button', { class: 'btn sm', 'aria-label': '이 사진 빼기', onclick: () => { view.photos[q.id] = ids().filter(x => x !== id); push(); draw(); } }, '✕ 빼기')))));
@@ -218,15 +232,49 @@ export async function attemptView(root, aid) {
       h('label', { class: 'lbl' }, '③ 핵심 프롬프트 화면 캡처 (그림 그대로 보고서에 들어가요)'), file, thumbs,
       h('label', { class: 'lbl' }, '④ AI 답변을 어떻게 검토했나요? (선택)'), h('textarea', { rows: 3, maxlength: 2000, onInput: e => { ev.note = e.target.value; push(); } }, ev.note));
   }
+  // ── 랜딩 페이지형 활동지: 미션 헤더·진행 막대·문항 카드 ──
+  const answered = q => { const v = view.answers[q.id]; return (v != null && String(v).trim() !== '') || !!((view.photos || {})[q.id] || []).length; };
+  function progress() {
+    const { stages, nav } = view, qs = stages[nav.cur].questions || [];
+    const inStage = qs.length ? qs.filter(answered).length / qs.length : 1;
+    return Math.min(1, (nav.cur + inStage) / stages.length);
+  }
+  let barFill = null, barLabel = null;
+  function paintProgress() {
+    if (!barFill) return;
+    const qs = view.stages[view.nav.cur].questions || [];
+    barFill.style.width = Math.round(progress() * 100) + '%';
+    barLabel.textContent = '이번 미션 ' + qs.filter(answered).length + ' / ' + qs.length + '문항';
+  }
+  function markDone(q) {
+    const card = root.querySelector('[data-qid="' + q.id + '"]');
+    if (card) card.classList.toggle('done', answered(q));
+    paintProgress();
+  }
   function stageBody() {
     const st = view.stages[view.nav.cur];
     const isAI = st.mode === 'ai';
     return h('div', null,
-      h('h2', null, st.title, ' ', isAI ? badge('🤖 AI 활용 가능', 'ai') : badge('🔒 AI 금지')),
-      st.intro ? h('p', { class: 'muted' }, st.intro) : null,
+      h('header', { class: 'lp-mission' + (isAI ? ' ai' : '') },
+        h('div', { class: 'lp-mission-no', 'aria-hidden': 'true' }, String(view.nav.cur + 1).padStart(2, '0')),
+        h('div', null,
+          h('div', { class: 'lp-eyebrow' }, 'MISSION ' + String(view.nav.cur + 1).padStart(2, '0') + ' / ' + String(view.stages.length).padStart(2, '0')),
+          h('h2', null, st.title), st.intro ? h('p', null, st.intro) : null,
+          h('div', { class: 'lp-tags' }, h('span', null, isAI ? '🤖 AI 활용 가능' : '🔒 AI 금지'), h('span', null, (st.questions || []).length + '문항')))),
       isAI ? h('div', { class: 'note ok' }, '지금은 생성형 AI를 사용할 수 있는 구간이에요. 새 탭에서 AI를 사용하고, 아래에 기록을 남겨 주세요. 이 구간을 마치면 이전 문제는 수정할 수 없어요.') : null,
-      (st.questions || []).map((q, i) => h('div', { class: 'q' }, h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), badge(q.points + '점')), qInput(q))),
+      (st.questions || []).map((q, i) => h('div', { class: 'q lp-q' + (answered(q) ? ' done' : ''), 'data-qid': q.id, style: { '--i': i } },
+        h('div', { class: 'lp-q-no', 'aria-hidden': 'true' }, i + 1),
+        h('div', { class: 'lp-q-body' },
+          h('div', { class: 'q-head' }, h('span', null, h('span', { class: 'q-no' }, 'Q' + (i + 1) + '. '), q.prompt), h('span', { class: 'lp-pts' }, q.points + '점')),
+          qInput(q)))),
       isAI ? evidencePanel(st) : null);
+  }
+  // 문항 카드가 화면에 들어올 때 살짝 떠오르게(움직임 줄이기 설정이면 바로 보임)
+  function revealCards() {
+    const cards = root.querySelectorAll('.lp-q');
+    if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { cards.forEach(c => c.classList.add('in')); return; }
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -40px 0px' });
+    cards.forEach(c => io.observe(c));
   }
   function draw() {
     if (destroyed) return;
@@ -236,13 +284,20 @@ export async function attemptView(root, aid) {
     const canBack = nav.cur - 1 >= nav.floor && cur.mode !== 'ai' && stages[nav.cur - 1] && stages[nav.cur - 1].mode !== 'ai' && !stages[nav.cur - 1].locked;
     timerEl = view.deadline ? h('span', { class: 'timer' }, '⏱ …') : null;
     saveStatus = h('span', { class: 'muted small', role: 'status' }, lastSaved ? '저장됨 ✓' : '자동 저장돼요');
-    mount(root,
-      h('div', { class: 'row sp', style: { marginTop: view.leaveDetect && cur.mode !== 'ai' ? '28px' : 0 } }, h('h1', null, view.title), h('div', { class: 'row' }, timerEl, saveStatus)),
-      h('div', { class: 'stage-rail' }, stages.map((s, i) => h('span', { class: 'stage-pill' + (i === nav.cur ? ' cur' : '') + (s.mode === 'ai' ? ' ai' : '') + (s.locked ? ' locked' : '') }, s.locked === 'future' ? '🔒 ' + (i + 1) + '단계' : (s.locked === 'done' ? '✔ ' : '') + (i + 1) + '. ' + s.title))),
-      h('div', { class: 'card' }, stageBody()),
-      h('div', { class: 'row sp', style: { marginTop: '16px' } },
-        h('button', { class: 'btn', disabled: !canBack || busy, onclick: () => go(nav.cur - 1) }, '← 이전'),
-        last ? h('button', { class: 'btn hot', disabled: busy, onclick: () => submit(false) }, '최종 제출 ✅') : h('button', { class: 'btn primary', disabled: busy, onclick: () => go(nav.cur + 1) }, cur.mode === 'ai' ? 'AI 구간 마치고 다음 →' : (stages[nav.cur + 1] && stages[nav.cur + 1].mode === 'ai' ? '🤖 AI 구간으로 →' : '다음 →'))));
+    barFill = h('div', { class: 'lp-bar-fill' }); barLabel = h('span', { class: 'small muted' });
+    const topbar = document.querySelector('.topbar'), guardOn = view.leaveDetect && cur.mode !== 'ai';
+    mount(root, h('div', { class: 'lp lp-work' + (cur.mode === 'ai' ? ' ai' : ''), style: { '--lp-top': ((topbar ? topbar.offsetHeight : 0) + (guardOn ? 30 : 0)) + 'px', marginTop: guardOn ? '28px' : 0 } },
+      h('div', { class: 'lp-bar' },
+        h('div', { class: 'row sp' }, h('b', { class: 'lp-bar-title' }, view.title), h('div', { class: 'row' }, barLabel, timerEl, saveStatus)),
+        h('div', { class: 'lp-bar-track', role: 'progressbar', 'aria-label': '전체 진행률' }, barFill)),
+      h('ol', { class: 'lp-rail' }, stages.map((s, i) => h('li', { class: 'lp-node' + (i === nav.cur ? ' cur' : '') + (i < nav.cur ? ' past' : '') + (s.mode === 'ai' ? ' ai' : '') + (s.locked === 'future' ? ' future' : ''), title: s.locked === 'future' ? (i + 1) + '단계 (아직 열리지 않았어요)' : (i + 1) + '. ' + s.title },
+        h('span', { class: 'lp-dot' }, s.locked === 'future' ? '🔒' : i < nav.cur ? '✔' : s.mode === 'ai' ? '🤖' : String(i + 1)),
+        h('span', { class: 'lp-node-t' }, s.locked === 'future' ? (i + 1) + '단계' : s.title)))),
+      h('div', { class: 'lp-stage' }, stageBody()),
+      h('div', { class: 'row sp lp-nav' },
+        h('button', { class: 'btn', disabled: !canBack || busy, onclick: () => go(nav.cur - 1) }, '← 이전 미션'),
+        last ? h('button', { class: 'btn hot', disabled: busy, onclick: () => submit(false) }, '최종 제출 ✅') : h('button', { class: 'btn primary', disabled: busy, onclick: () => go(nav.cur + 1) }, cur.mode === 'ai' ? 'AI 구간 마치고 다음 미션 →' : (stages[nav.cur + 1] && stages[nav.cur + 1].mode === 'ai' ? '🤖 AI 구간으로 →' : '다음 미션 →')))));
+    paintProgress(); revealCards();
     tick();
   }
   async function go(to) {
@@ -307,11 +362,15 @@ export async function attemptView(root, aid) {
     try { return await domToPdf(node); } finally { node.remove(); }
   }
   async function submittedScreen(justNow) {
-    mount(root, h('div', { class: 'card center' },
-      h('div', { style: { fontSize: '64px' } }, '🎉'), h('h1', null, '제출 완료!'), h('p', { class: 'muted' }, '답안은 PDF로 저장되었어요. 결과는 선생님이 공개하면 이 화면에서 볼 수 있어요.'),
-      h('div', { class: 'row', style: { justifyContent: 'center' } },
-        h('button', { class: 'btn', onclick: async () => { try { if (pdfBlob) return download('내_답안.pdf', pdfBlob); const d = await rpc('myResult', { aid }); if (!d.pdfId) return toast('PDF가 없어요', 'bad'); const f = await fileBlob(d.pdfId); download('내_답안.pdf', f.blob); } catch (e) { toast(e.message, 'bad'); } } }, '📄 내 답안 PDF 받기'),
-        h('a', { class: 'btn primary', href: '#/' }, '내 수행평가로'))));
+    mount(root, h('div', { class: 'lp' }, h('section', { class: 'lp-hero lp-done' },
+      h('div', { class: 'lp-shapes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
+      h('div', { class: 'lp-hero-in' },
+        h('div', { class: 'lp-badge', 'aria-hidden': 'true' }, '🏆'),
+        h('div', { class: 'lp-eyebrow' }, 'MISSION COMPLETE'),
+        h('h1', null, '제출 완료!'), h('p', { class: 'lp-lead' }, (info.title ? info.title + ' · ' : '') + '답안은 PDF로 저장되었어요. 결과는 선생님이 공개하면 이 화면에서 볼 수 있어요.'),
+        h('div', { class: 'row', style: { justifyContent: 'center' } },
+          h('button', { class: 'btn lp-ghost', onclick: async () => { try { if (pdfBlob) return download('내_답안.pdf', pdfBlob); const d = await rpc('myResult', { aid }); if (!d.pdfId) return toast('PDF가 없어요', 'bad'); const f = await fileBlob(d.pdfId); download('내_답안.pdf', f.blob); } catch (e) { toast(e.message, 'bad'); } } }, '📄 내 답안 PDF 받기'),
+          h('a', { class: 'btn lp-cta', href: '#/' }, '내 수행평가로'))))));
   }
   return cleanup;
 }

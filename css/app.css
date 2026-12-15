@@ -217,3 +217,104 @@ tbody tr { transition: background .15s; } tbody tr:hover { background: var(--bg)
 /* 팀 프로젝트 학생 화면: 메뉴를 한 줄로(좁은 화면에서는 옆으로 밀어서 보기) */
 .page-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
 .page-tab { flex: 0 0 auto; white-space: nowrap; padding: 7px 13px; font-size: .93rem; }
+
+/* ── 랜딩 페이지형 학생 활동지 (문제 풀이형·보고서형) ── 그라데이션 없이 스타벅스 그린 밴드 + 절제된 움직임 */
+.lp { --lp-top: 64px; }
+.lp-eyebrow { font-size: .78rem; font-weight: 700; letter-spacing: .16em; color: var(--c1); }
+.lp-tags { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.lp-tags span { padding: 4px 12px; border-radius: var(--pill); background: var(--green-light); color: var(--c3); font-weight: 600; font-size: .82rem; }
+/* 첫 화면 */
+.lp-hero { position: relative; overflow: hidden; border-radius: 24px; background: var(--c5); color: #fff; padding: clamp(36px, 7vw, 84px) clamp(22px, 5vw, 64px); text-align: center; animation: rise .5s ease both; }
+.lp-hero-in { position: relative; z-index: 1; max-width: 760px; margin: 0 auto; }
+.lp-hero .lp-eyebrow { color: var(--gold); }
+.lp-hero h1 { color: #fff; font-size: clamp(2rem, 5.4vw, 3.4rem); line-height: 1.15; margin: 10px 0 12px; font-weight: 700; }
+.lp-lead { color: rgba(255,255,255,.8); font-size: 1.05rem; max-width: 620px; margin: 0 auto 22px; }
+.lp-stats { display: flex; justify-content: center; gap: clamp(12px, 3vw, 28px); flex-wrap: wrap; margin: 6px 0 14px; }
+.lp-stats div { min-width: 104px; padding: 14px 18px; border-radius: 18px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
+.lp-stats b { display: block; font-size: 2rem; line-height: 1; color: #fff; font-variant-numeric: tabular-nums; }
+.lp-stats span { font-size: .85rem; color: rgba(255,255,255,.72); }
+.lp-hero .lp-tags { justify-content: center; } .lp-hero .lp-tags span { background: rgba(255,255,255,.12); color: #fff; }
+.lp-cta { margin-top: 24px; padding: 14px 34px; font-size: 1.08rem; font-weight: 700; background: #fff; color: var(--c3); border-color: #fff; box-shadow: 0 6px 18px rgba(0,0,0,.25); transition: transform .2s, box-shadow .2s; }
+.lp-cta:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0,0,0,.3); background: var(--green-light); }
+.lp-ghost { margin-top: 24px; background: transparent; color: #fff; border-color: rgba(255,255,255,.5); }
+.lp-sub { color: rgba(255,255,255,.6); font-size: .88rem; margin-top: 10px; }
+.lp-shapes i { position: absolute; border-radius: 50%; border: 2px solid rgba(212,233,226,.18); animation: lpFloat 14s ease-in-out infinite; }
+.lp-shapes i:nth-child(1) { width: 220px; height: 220px; left: -60px; top: -50px; }
+.lp-shapes i:nth-child(2) { width: 120px; height: 120px; right: 8%; top: 14%; background: rgba(203,162,88,.14); border: 0; animation-delay: -4s; }
+.lp-shapes i:nth-child(3) { width: 320px; height: 320px; right: -120px; bottom: -160px; animation-delay: -8s; }
+.lp-shapes i:nth-child(4) { width: 46px; height: 46px; left: 14%; bottom: 16%; background: rgba(0,117,74,.5); border: 0; animation-delay: -2s; }
+@keyframes lpFloat { 0%, 100% { transform: translate(0, 0) rotate(0); } 50% { transform: translate(14px, -18px) rotate(8deg); } }
+.lp-how { margin: 34px 0 10px; } .lp-how h2 { text-align: center; }
+.lp-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-top: 14px; }
+.lp-step { padding: 20px; border-radius: 18px; background: var(--card); box-shadow: var(--shadow-card); animation: rise .5s ease both; animation-delay: calc(var(--i) * 80ms + .2s); transition: transform .2s; }
+.lp-step:hover { transform: translateY(-3px); }
+.lp-step-ic { font-size: 1.7rem; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 16px; background: var(--green-light); margin-bottom: 10px; }
+.lp-step p { margin: 6px 0 0; color: var(--mut); font-size: .9rem; }
+/* 작성 화면: 고정 진행 막대 */
+.lp-bar { position: sticky; top: var(--lp-top); z-index: 15; margin: 0 calc(-1 * clamp(8px, 1.5vw, 16px)) 14px; padding: 10px clamp(8px, 1.5vw, 16px) 12px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+.lp-bar-title { font-size: 1.05rem; }
+.lp-bar-track { height: 8px; border-radius: var(--pill); background: var(--bg2); margin-top: 8px; overflow: hidden; }
+.lp-bar-fill { height: 100%; width: 0; border-radius: var(--pill); background: var(--c1); transition: width .5s ease; }
+.lp-work.ai .lp-bar-fill { background: var(--c2); }
+/* 미션 경로 */
+.lp-rail { list-style: none; display: flex; gap: 0; margin: 4px 0 22px; padding: 0; overflow-x: auto; }
+.lp-node { flex: 1 0 120px; position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: .82rem; color: var(--mut); }
+.lp-node::before { content: ''; position: absolute; top: 19px; left: -50%; right: 50%; height: 3px; background: var(--line); z-index: 0; }
+.lp-node:first-child::before { display: none; }
+.lp-node.past::before, .lp-node.cur::before { background: var(--c1); }
+.lp-dot { position: relative; z-index: 1; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--card); border: 2px solid var(--line); font-weight: 700; color: var(--tx); }
+.lp-node.past .lp-dot { background: var(--c1); border-color: var(--c1); color: #fff; }
+.lp-node.cur .lp-dot { border-color: var(--c1); background: var(--green-light); color: var(--c3); box-shadow: 0 0 0 0 rgba(0,117,74,.45); animation: lpRing 2s ease-out infinite; }
+.lp-node.cur.ai .lp-dot { border-color: var(--c2); }
+.lp-node.cur .lp-node-t { color: var(--c3); font-weight: 700; }
+.lp-node.future { opacity: .55; }
+.lp-node-t { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes lpRing { 0% { box-shadow: 0 0 0 0 rgba(0,117,74,.45); } 80%, 100% { box-shadow: 0 0 0 12px rgba(0,117,74,0); } }
+/* 미션 헤더 */
+.lp-mission { display: flex; gap: clamp(14px, 3vw, 28px); align-items: center; padding: clamp(18px, 3vw, 28px); border-radius: 20px; background: var(--c5); color: #fff; margin-bottom: 14px; animation: rise .4s ease both; }
+.lp-mission h2 { color: #fff; margin: 4px 0; font-size: clamp(1.3rem, 3vw, 1.8rem); }
+.lp-mission p { color: rgba(255,255,255,.78); margin: 4px 0 0; }
+.lp-mission .lp-eyebrow { color: var(--gold); }
+.lp-mission .lp-tags span { background: rgba(255,255,255,.12); color: #fff; }
+.lp-mission-no { font-size: clamp(3rem, 8vw, 5rem); font-weight: 800; line-height: .9; color: transparent; -webkit-text-stroke: 2px rgba(212,233,226,.55); font-variant-numeric: tabular-nums; }
+.lp-mission.ai { background: var(--c2); outline: 3px solid color-mix(in srgb, var(--green-light) 60%, transparent); outline-offset: 3px; }
+/* 문항 카드 */
+.lp-q { display: flex; gap: 16px; align-items: flex-start; border-left: 4px solid transparent; transition: border-color .3s, box-shadow .3s, transform .3s; opacity: 0; transform: translateY(16px); }
+.lp-q.in { opacity: 1; transform: none; transition: opacity .45s ease, transform .45s ease, border-color .3s, box-shadow .3s; transition-delay: calc(var(--i) * 60ms); }
+.lp-q:focus-within { box-shadow: var(--shadow); border-left-color: var(--c1); }
+.lp-q-body { flex: 1; min-width: 0; }
+.lp-q-no { flex: 0 0 auto; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px; background: var(--bg2); font-weight: 800; font-size: 1.1rem; color: var(--c3); transition: background .3s, color .3s; }
+.lp-q.done .lp-q-no { background: var(--c1); color: #fff; }
+.lp-q.done .lp-q-no::after { content: ' ✔'; font-size: .7rem; }
+.lp-q.done { border-left-color: var(--c1); }
+.lp-pts { flex: 0 0 auto; padding: 3px 12px; border-radius: var(--pill); background: var(--green-light); color: var(--c3); font-size: .82rem; font-weight: 700; }
+.lp-work.ai .lp-q { border-left-color: color-mix(in srgb, var(--c2) 40%, transparent); }
+.lp-work.ai .lp-q.done { border-left-color: var(--c2); }
+.lp-nav { margin-top: 20px; padding: 14px 0; }
+.lp-nav .btn { padding: 12px 24px; font-weight: 700; }
+/* 제출 완료 */
+.lp-done .lp-badge { font-size: 4.6rem; line-height: 1; display: inline-block; animation: lpPop .7s cubic-bezier(.2, 1.6, .4, 1) both; }
+@keyframes lpPop { from { transform: scale(.3) rotate(-20deg); opacity: 0; } }
+@media (max-width: 640px) { .lp-q { gap: 10px; } .lp-q-no { width: 34px; height: 34px; border-radius: 10px; font-size: .95rem; } .lp-mission-no { display: none; } .lp-node { flex-basis: 84px; } }
+@media (prefers-reduced-motion: reduce) { .lp-q { opacity: 1; transform: none; } }
+@media print { .lp-bar, .lp-rail, .lp-shapes { display: none; } }
+
+/* ── 팀 프로젝트 학생 화면: 같은 랜딩 페이지 스타일 ── */
+.lp-team-hero { position: relative; overflow: hidden; display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-radius: 24px; background: var(--c5); color: #fff; padding: clamp(22px, 4vw, 40px) clamp(20px, 4vw, 44px); margin-bottom: 16px; animation: rise .45s ease both; }
+.lp-team-hero .lp-shapes i:nth-child(1) { width: 180px; height: 180px; }
+.lp-team-copy { position: relative; z-index: 1; max-width: 640px; }
+.lp-team-copy .lp-eyebrow { color: var(--gold); }
+.lp-team-copy h1 { color: #fff; margin: 6px 0; font-size: clamp(1.6rem, 4vw, 2.4rem); }
+.lp-team-copy p { color: rgba(255,255,255,.78); margin: 0; }
+.lp-team-card { position: relative; z-index: 1; padding: 12px 18px; border-radius: 18px; background: var(--card); color: var(--tx); box-shadow: var(--shadow); }
+.lp-team-page .lp-mission { margin-top: 0; }
+.lp-mission.other { background: var(--bg2); color: var(--tx); }
+.lp-mission.other h2 { color: var(--tx); } .lp-mission.other p { color: var(--mut); }
+.lp-mission.other .lp-mission-no { -webkit-text-stroke-color: var(--line); } .lp-mission.other .lp-eyebrow { color: var(--c1); }
+.lp-mission.other .lp-tags span { background: var(--card); color: var(--tx); }
+.lp-field { padding: 16px 18px; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); border-left: 4px solid transparent; transition: border-color .3s, box-shadow .3s; animation: rise .45s ease both; animation-delay: calc(min(var(--i), 8) * 60ms + .1s); }
+.lp-field:focus-within { box-shadow: var(--shadow); border-left-color: var(--c1); }
+.lp-field.done { border-left-color: var(--c1); }
+.lp-field .lbl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lp-fno { flex: 0 0 auto; width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: 10px; background: var(--bg2); color: var(--c3); font-weight: 800; transition: background .3s, color .3s; }
+.lp-field.done .lp-fno { background: var(--c1); color: #fff; }

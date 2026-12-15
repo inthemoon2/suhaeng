@@ -13,9 +13,10 @@ export async function teamView(root, aid, pageId) {
   const roleName = id => (st.cfg.roles.find(r => r.id === id) || {}).name || id;
   const myRoles = () => (st.myTeam && st.myTeam.roles[me]) || [];
 
-  const header = () => h('div', { class: 'row sp' },
-    h('div', null, h('h1', null, st.title), st.intro ? h('p', { class: 'muted' }, st.intro) : null),
-    st.myTeam ? h('div', { class: 'row' }, ring(st.myTeam.progress, null, 70), h('div', null,
+  const header = () => h('section', { class: 'lp-team-hero' },
+    h('div', { class: 'lp-shapes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
+    h('div', { class: 'lp-team-copy' }, h('div', { class: 'lp-eyebrow' }, 'TEAM PROJECT'), h('h1', null, st.title), st.intro ? h('p', null, st.intro) : null),
+    st.myTeam ? h('div', { class: 'row lp-team-card' }, ring(st.myTeam.progress, null, 70), h('div', null,
       h('div', { class: 'row' }, h('b', { style: { fontSize: '1.15rem' } }, st.myTeam.name || st.myTeam.area), h('button', { class: 'btn sm', title: '우리 팀 이름을 정하거나 바꿔요', onclick: renameTeam }, st.myTeam.name ? '✏️ 팀명 수정' : '✏️ 팀명 정하기')),
       h('div', { class: 'muted small' }, (st.myTeam.name ? st.myTeam.area + ' · ' : '') + '팀 ' + st.myTeam.id))) : null);
   async function renameTeam() {
@@ -157,13 +158,21 @@ export async function teamView(root, aid, pageId) {
   function pageTab(p) {
     const t = st.myTeam, perm = canEditPage(p);
     const owner = p.roleId ? t.members.filter(m => (t.roles[m] || []).includes(p.roleId)) : [];
-    const wrap = h('div', null,
-      h('h2', null, p.title), p.open ? h('p', { class: 'muted' }, '팀원 모두가 함께 쓰는 페이지예요. 누가 쓰고 있는지 실시간으로 보여요.') : h('p', { class: 'muted' }, '담당: ' + (owner.join(', ') || '아직 없음')),
+    const pages = t.pages.filter(x => x.open).concat(t.pages.filter(x => !x.open)), pIdx = pages.findIndex(x => x.id === p.id);
+    const mine = p.open || myRoles().includes(p.roleId);
+    const wrap = h('div', { class: 'lp lp-team-page' },
+      h('header', { class: 'lp-mission' + (mine ? '' : ' other') },
+        h('div', { class: 'lp-mission-no', 'aria-hidden': 'true' }, String(pIdx + 1).padStart(2, '0')),
+        h('div', null,
+          h('div', { class: 'lp-eyebrow' }, 'MISSION ' + String(pIdx + 1).padStart(2, '0') + ' / ' + String(pages.length).padStart(2, '0')),
+          h('h2', null, p.title),
+          h('p', null, p.open ? '팀원 모두가 함께 쓰는 페이지예요. 누가 쓰고 있는지 실시간으로 보여요.' : '담당: ' + (owner.join(', ') || '아직 없음')),
+          h('div', { class: 'lp-tags' }, h('span', null, p.open ? '👥 함께 쓰기' : mine ? '✏️ 내 역할' : perm.ok ? '🧐 조장 점검' : '👀 읽기 전용'), h('span', null, p.fields.filter(f => !f.optional).length + '칸'), h('span', { class: 'lp-page-prog' })))),
       p.roleId ? roleGuideCard(p.roleId) : null,
       perm.byLeader ? h('div', { class: 'note warn' }, '🧐 조장 점검 모드: 팀원의 오류를 고칠 수 있어요. 수정한 사람 표시가 남아요.') : null,
       !perm.ok ? h('div', { class: 'note' }, perm.why) : null);
     if (!p.fields.length) wrap.append(h('div', { class: 'note warn' }, '이 역할의 프로젝트 과제가 아직 준비되지 않았어요. 선생님이 과제를 올리면 여기에 나타나요.'));
-    let leadHead = false;
+    let leadHead = false, fieldNo = 0;
     p.fields.forEach(f => {
       const key = p.id + '.' + f.id, cur = t.fields[key] || { v: '', ver: 0 };
       const can = perm.ok && (!f.leaderOnly || t.iAmLeader);   // 🧐 조장 점검 칸은 조장만 쓴다
@@ -187,18 +196,30 @@ export async function teamView(root, aid, pageId) {
           } else { meta.ver = r.ver; meta.dirty = false; who.textContent = '✔ 저장됨'; }
         } catch (e) { who.textContent = '⚠ ' + e.message; }
       }, 1200);
-      const onEdit = () => { meta.dirty = true; who.textContent = '✎ 입력 중…'; paintLink(); save(); sendPresence(p.id, f.id); };
+      const onEdit = () => { meta.dirty = true; who.textContent = '✎ 입력 중…'; paintLink(); save(); sendPresence(p.id, f.id); markField(meta); };
       ta.addEventListener('input', onEdit); if (f.type === 'select') ta.addEventListener('change', onEdit);
-      ta.addEventListener('sh-sync', paintLink);
+      ta.addEventListener('sh-sync', () => { paintLink(); markField(meta); });
       ta.addEventListener('focus', () => { focusKey = key; sendPresence(p.id, f.id); clearInterval(presT); presT = setInterval(() => sendPresence(p.id, f.id), 6000); });
       ta.addEventListener('blur', () => { if (focusKey === key) focusKey = null; clearInterval(presT); save.flush(); });
       if (f.leaderOnly && !leadHead) { leadHead = true; wrap.append(h('h3', { class: 'lead-head' }, '🧐 조장 점검 ', h('span', { class: 'muted small' }, t.iAmLeader ? '(조장인 내가 쓰는 칸이에요)' : '(조장만 쓸 수 있어요. 담당 학생은 조장의 점검 결과를 읽어요)'))); }
       paintLink();
-      wrap.append(h('div', { class: 'field' + (can ? '' : ' locked') + (f.leaderOnly ? ' lead-field' : '') }, h('label', { class: 'lbl' }, f.label, f.required ? ' ' : '', f.required ? badge('필수', 'warn') : null), ta, linkBox, who, f.attach ? fieldFilesBox(p, f, can) : null));
+      fieldNo++;
+      wrap.append(meta.card = h('div', { class: 'field lp-field' + (can ? '' : ' locked') + (f.leaderOnly ? ' lead-field' : '') + (String(cur.v || '').trim() ? ' done' : ''), style: { '--i': fieldNo - 1 } }, h('label', { class: 'lbl' }, h('span', { class: 'lp-fno', 'aria-hidden': 'true' }, fieldNo), f.label, f.required ? ' ' : '', f.required ? badge('필수', 'warn') : null), ta, linkBox, who, f.attach ? fieldFilesBox(p, f, can) : null));
     });
     if (!p.open && !p.fields.some(f => f.attach)) wrap.append(filesBox(p, perm));   // 문항 아래에 올리는 칸이 없는 페이지만 맨 아래에 모아서 올림
-    paintPresence();
+    paintPresence(); paintPageProg(wrap);
     return wrap;
+  }
+  // 칸을 채우면 번호가 초록 ✔로 바뀌고, 페이지 머리의 "채운 칸" 수가 올라가요
+  function markField(meta) {
+    if (!meta.card) return;
+    meta.card.classList.toggle('done', !!String(meta.ta.value || '').trim());
+    paintPageProg(meta.card.closest('.lp-team-page'));
+  }
+  function paintPageProg(wrap) {
+    const el = wrap && wrap.querySelector('.lp-page-prog'); if (!el) return;
+    const all = wrap.querySelectorAll('.lp-field:not(.lead-field)'), done = wrap.querySelectorAll('.lp-field.done:not(.lead-field)');
+    el.textContent = '채운 칸 ' + done.length + ' / ' + all.length;
   }
   const sendPresence = (page, field) => rpc('tmPresence', { aid, page, field }).catch(() => { });
   function paintPresence() {

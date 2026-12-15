@@ -69,7 +69,7 @@ export function createGuard({ report, onFullscreenLost }) {
     if (on && !bar) { bar = h('div', { class: 'guard-bar', role: 'status' }, '🔒 감독 중 — 이 화면 안에서만 작성해 주세요'); document.body.append(bar); }
     if (!on && bar) { bar.remove(); bar = null; }
   }
-  async function enterFs() { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) { /* 허용 안 됨 */ } try { navigator.keyboard && navigator.keyboard.lock && navigator.keyboard.lock(['Escape']).catch(() => { }); } catch (e) { } }
+  async function enterFs() { try { if (!document.fullscreenElement) await Promise.race([document.documentElement.requestFullscreen({ navigationUI: 'hide' }), new Promise(r => setTimeout(r, 2500))]); /* 일부 브라우저·내장 창은 응답이 없어 시험이 멈추지 않게 2.5초만 기다림 */ } catch (e) { /* 허용 안 됨 */ } try { navigator.keyboard && navigator.keyboard.lock && navigator.keyboard.lock(['Escape']).catch(() => { }); } catch (e) { } }
   async function exitFs() { try { navigator.keyboard && navigator.keyboard.unlock && navigator.keyboard.unlock(); if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) { } }
 
   return {
